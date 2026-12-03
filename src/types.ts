@@ -1,34 +1,114 @@
-export interface VideoMetadata {
-  name: string;
-  duration: number;
-  size: number;
-  url: string;
+export * from './schemas/storyboard';
+
+import type {
+  AudioCuePlan,
+  CaptionSegment,
+  ScenePlan,
+  StoryboardPlan,
+} from './schemas/storyboard';
+
+export type PipelineStatus =
+  | 'IDLE'
+  | 'PLANNING'
+  | 'PLAN_REVIEW'
+  | 'ASSET_SYNTHESIS'
+  | 'AUDIO_CAPTION_SYNC'
+  | 'PREVIEW_READY'
+  | 'RENDERING'
+  | 'EXPORT_READY'
+  | 'FAILED_RECOVERABLE';
+
+export interface StockAsset {
+  id: string;
+  provider: 'coverr' | 'wikimedia' | 'nasa' | 'openverse';
+  title: string;
+  kind: 'video' | 'image';
+  proxyUrl: string;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  license: string;
 }
 
-export interface EditOperation {
-  type: 'remove' | 'speed' | 'crop' | 'blur' | 'stabilize' | 'watermark' | 'highlight' | 'branding' | 'captions' | 'insert' | 'bokeh' | 'overlay' | 'music' | 'avatar';
-  target: 'silence' | 'watermark' | 'low_activity' | 'frame' | 'branding' | 'subtitle' | 'b_roll' | 'background' | 'cinematic' | 'audio_track' | 'talking_head';
-  start: string | number;
-  end: string | number;
-  scope: 'local' | 'global';
-  parameters: {
-    speed_factor?: number;
-    reason: string;
-    [key: string]: any;
-  };
+export interface LoadedStockMedia {
+  kind: 'video' | 'image';
+  blobUrl: string;
+  title: string;
+  provider: StockAsset['provider'];
+  videoEl?: HTMLVideoElement;
+  imageEl?: HTMLImageElement;
 }
 
-export interface EditPlan {
-  summary: string;
-  operations: EditOperation[];
+export interface SynthesizedScene extends ScenePlan {
+  actualDurationSec: number;
+  startSec: number;
+  endSec: number;
+  ttsAudioBuffer?: AudioBuffer;
+  captions?: CaptionSegment;
+  stockMedia?: LoadedStockMedia;
+  fallbackReason?: string;
 }
 
-export interface AIAnalysisResult {
-  segments: {
-    start: number;
-    end: number;
-    label: string;
-    confidence: number;
-  }[];
-  summary: string;
+export interface ScheduledAudioCue {
+  phase: AudioCuePlan['phase'];
+  type: 'baseLoop' | 'emotionalOverlay' | 'eventTrigger';
+  id: string;
+  startSec: number;
+  durationSec: number;
+  volume: number;
+}
+
+export interface TimelineBundle {
+  plan: StoryboardPlan;
+  scenes: SynthesizedScene[];
+  totalDurationSec: number;
+  masterAudioBuffer?: AudioBuffer;
+  sampleRate?: number;
+  renderAudioChunk?: (startSec: number, durationSec: number) => Promise<AudioBuffer>;
+  audioEvents: ScheduledAudioCue[];
+  audioEnvelope?: number[];
+  envelopeSampleRateHz?: number;
+  bpm?: number;
+}
+
+export interface LocalSceneClip {
+  blobUrl: string;
+  kind: 'video' | 'image';
+  fileName: string;
+}
+
+export interface DjRemixConfig {
+  enabled: boolean;
+  sourceName: string;
+  sourceBuffer?: AudioBuffer;
+  detectedBpm: number;
+  firstBeatOffsetSec: number;
+  playbackRate: number;
+  trimStartSec: number;
+  sliceMode: 'full' | 'drop_loop' | 'stutter_8bar';
+  eqLowDb: number;
+  eqMidDb: number;
+  eqHighDb: number;
+  filterSweep: 'none' | 'lowpass_warm' | 'highpass_riser';
+  echoAmount: number;
+  drumOverdub: 'none' | 'four_on_floor' | 'trap_hats' | 'breakbeat';
+  trackGain: number;
+}
+
+export interface ExportResult {
+  blob?: Blob;
+  url?: string;
+  mimeType: string;
+  extension: 'mp4' | 'webm';
+  durationSec: number;
+  sizeBytes: number;
+  savedFileName?: string;
+  streamedToDisk?: boolean;
+}
+
+export interface PipelineProgress {
+  stage: PipelineStatus;
+  percent: number;
+  message: string;
+  detail?: string;
 }

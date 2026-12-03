@@ -3,251 +3,433 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { EditPlan, VideoMetadata } from "../types";
-import { AUDIO_LIBRARY } from "./audioLibrary";
+import * as Tone from 'tone';
+import type { StoryboardPlan } from '../schemas/storyboard';
+import type { DjRemixConfig, ScheduledAudioCue, SynthesizedScene } from '../types';
+import { AUDIO_LIBRARY } from './audioLibrary';
+import { renderDjRemixWindow } from './djRemixEngine';
 
-export interface AudioEvent {
-  type: 'baseLoop' | 'emotionalOverlay' | 'eventTrigger';
-  id: string;
-  startTime: number;
-  duration: number;
-  volume: number;
-  buffer?: AudioBuffer;
+export const MASTER_SAMPLE_RATE = 48000;
+
+export function buildAudioTimelineFromScenes(
+  plan: StoryboardPlan,
+  scenes: SynthesizedScene[]
+): ScheduledAudioCue[] {
+  const cues: ScheduledAudioCue[] = [];
+  const arcByPhase = new Map(plan.audioArc.map((a) => [a.phase, a]));
+
+  for (const scene of scenes) {
+    const durationSec = Math.max(0.5, scene.actualDurationSec);
+    const arc = arcByPhase.get(scene.moodPhase) || plan.audioArc[0];
+    const baseLoop = scene.baseLoop || arc?.baseLoop;
+    const emotionalOverlay = scene.emotionalOverlay || arc?.emotionalOverlay;
+    const eventTrigger = scene.eventTrigger || arc?.eventTrigger;
+    if (!baseLoop) continue;
+
+    // Merge contiguous baseLoop cues with the same ID so music never dips on scene cuts
+    const prevBase = [...cues].reverse().find((c) => c.type === 'baseLoop');
+    if (
+      prevBase &&
+      prevBase.id === baseLoop &&
+      Math.abs(prevBase.startSec + prevBase.durationSec - scene.startSec) < 0.05
+    ) {
+      prevBase.durationSec = Number((prevBase.durationSec + durationSec).toFixed(3));
+    } else {
+      cues.push({
+        phase: scene.moodPhase,
+        type: 'baseLoop',
+        id: baseLoop,
+        startSec: scene.startSec,
+        durationSec,
+        volume: 0.28,
+      });
+    }
+
+    if (emotionalOverlay) {
+      cues.push({
+        phase: scene.moodPhase,
+        type: 'emotionalOverlay',
+        id: emotionalOverlay,
+        startSec: scene.startSec,
+        durationSec,
+        volume: 0.16,
+      });
+    }
+
+    if (eventTrigger) {
+      const trigMeta = AUDIO_LIBRARY.eventTriggers[eventTrigger];
+      cues.push({
+        phase: scene.moodPhase,
+        type: 'eventTrigger',
+        id: eventTrigger,
+        startSec: scene.startSec,
+        durationSec: Math.min(durationSec, trigMeta?.duration ?? 1.5),
+        volume: 0.4,
+      });
+    }
+  }
+
+  return cues.sort((a, b) => a.startSec - b.startSec);
 }
 
-export class SmartMusicSetter {
-  private videoMetadata: VideoMetadata;
-  private editPlan: EditPlan;
+/**
+ * Renders a time-window slice [windowStartSec, windowStartSec + windowDurationSec]
+ * of 48kHz stereo soundtrack + TTS voiceover mixdown so 15-25 min exports stay memory-safe.
+ */
+export async function renderMasterAudioWindow(
+  windowStartSec: number,
+  windowDurationSec: number,
+  cues: ScheduledAudioCue[],
+  scenes: SynthesizedScene[],
+  enableMusic = true,
+  djRemix?: DjRemixConfig
+): Promise<AudioBuffer> {
+  const safeStart = Math.max(0, windowStartSec);
+  const safeDuration = Math.max(0.25, windowDurationSec);
+  const windowEnd = safeStart + safeDuration;
+  const totalSamples = Math.ceil(safeDuration * MASTER_SAMPLE_RATE);
 
-  constructor(videoMetadata: VideoMetadata, editPlan: EditPlan) {
-    this.videoMetadata = videoMetadata;
-    this.editPlan = editPlan;
+  const overlappingCues = cues.filter(
+    (cue) => cue.startSec + cue.durationSec > safeStart && cue.startSec < windowEnd
+  );
+
+  let musicBuffer: AudioBuffer | null = null;
+  if (djRemix?.enabled && (djRemix.sourceBuffer || djRemix.drumOverdub !== 'none')) {
+    musicBuffer = await renderDjRemixWindow(safeStart, safeDuration, djRemix, MASTER_SAMPLE_RATE);
+  } else if (enableMusic && overlappingCues.length > 0) {
+    const toneBuffer = await Tone.Offline(
+      () => {
+        const masterBus = new Tone.Gain(0.85).toDestination();
+
+        for (const cue of overlappingCues) {
+          const cueEndAbs = cue.startSec + cue.durationSec;
+          const localStart = Math.max(0, cue.startSec - safeStart);
+          const localEnd = Math.min(safeDuration, cueEndAbs - safeStart);
+          const localDur = localEnd - localStart;
+          if (localDur <= 0.02) continue;
+
+          if (cue.type === 'baseLoop') {
+            const track = AUDIO_LIBRARY.baseLoops[cue.id as keyof typeof AUDIO_LIBRARY.baseLoops];
+            if (!track) continue;
+
+            // Render cohesive SaaS/explainer background music locked to a global 108 BPM bar grid
+            const loopGain = new Tone.Gain(0).connect(masterBus);
+            const warmFilter = new Tone.Filter(Math.max(720, track.patch.filterHz * 2.2), 'lowpass').connect(loopGain);
+            const padSynth = new Tone.PolySynth(Tone.Synth, {
+              oscillator: { type: 'triangle' },
+              envelope: { attack: 0.35, decay: 0.4, sustain: 0.55, release: 0.9 },
+            }).connect(warmFilter);
+            const arpSynth = new Tone.Synth({
+              oscillator: { type: 'sine' },
+              envelope: { attack: 0.015, decay: 0.22, sustain: 0.05, release: 0.3 },
+            }).connect(warmFilter);
+            const kick = new Tone.MembraneSynth({
+              pitchDecay: 0.03,
+              octaves: 4,
+              envelope: { attack: 0.004, decay: 0.14, sustain: 0, release: 0.05 },
+            }).connect(loopGain);
+
+            const targetVol = Math.min(0.42, Math.max(0.24, cue.volume));
+            const fadeIn = Math.min(0.6, cue.durationSec * 0.25);
+            const fadeOut = Math.min(0.6, cue.durationSec * 0.25);
+            const clippedAtStart = safeStart > cue.startSec + fadeIn;
+            const clippedAtEnd = windowEnd < cueEndAbs - fadeOut;
+
+            loopGain.gain.setValueAtTime(clippedAtStart ? targetVol : 0.001, localStart);
+            if (!clippedAtStart) {
+              loopGain.gain.linearRampToValueAtTime(targetVol, Math.min(localEnd, localStart + fadeIn));
+            }
+            if (!clippedAtEnd) {
+              loopGain.gain.setValueAtTime(
+                targetVol,
+                Math.max(localStart + (clippedAtStart ? 0 : fadeIn), localEnd - fadeOut)
+              );
+              loopGain.gain.linearRampToValueAtTime(0.0001, localEnd);
+            } else {
+              loopGain.gain.setValueAtTime(targetVol, localEnd);
+            }
+
+            // Progressions: upbeat corporate/SaaS (Am7-Fmaj7-Cmaj7-G) vs tense focus (Dm9-Bbmaj7-Gm7-Asus4)
+            const isTense = cue.id === 'BL-01' || cue.id === 'BL-05';
+            const progressions = isTense
+              ? [
+                  ['D3', 'F3', 'A3', 'C4'],
+                  ['Bb2', 'D3', 'F3', 'A3'],
+                  ['G2', 'Bb2', 'D3', 'F3'],
+                  ['A2', 'D3', 'E3', 'A3'],
+                ]
+              : [
+                  ['A2', 'E3', 'G3', 'C4'],
+                  ['F2', 'C3', 'E3', 'A3'],
+                  ['C3', 'G3', 'B3', 'E4'],
+                  ['G2', 'D3', 'G3', 'B3'],
+                ];
+
+            const beatSec = 60 / 108;
+            const eighthSec = beatSec / 2;
+            const cueAbsStart = safeStart + localStart;
+            const cueAbsEnd = safeStart + localEnd;
+            const firstStep = Math.max(0, Math.floor(cueAbsStart / eighthSec));
+
+            for (let step = firstStep; step * eighthSec < cueAbsEnd - 0.03; step++) {
+              const absT = step * eighthSec;
+              const trigT = Math.max(localStart, absT - safeStart);
+              if (trigT >= localEnd - 0.02) break;
+
+              const barIndex = Math.floor(step / 8) % progressions.length;
+              const barStep = step % 8;
+              const chord = progressions[barIndex];
+
+              // Trigger lush chord pad cleanly on downbeat of each 8-step bar
+              if (barStep === 0 && absT >= cueAbsStart - 0.01) {
+                padSynth.triggerAttackRelease(chord, beatSec * 3.6, trigT, 0.34);
+              }
+              // Gentle tech pluck arpeggio on eighth notes (beats 1, 2, 3, 4+)
+              if ((barStep === 0 || barStep === 2 || barStep === 3 || barStep === 5 || barStep === 6) && absT >= cueAbsStart - 0.01) {
+                const note = chord[(barStep + barIndex) % chord.length];
+                arpSynth.triggerAttackRelease(note, '8n', trigT, 0.22);
+              }
+              // Soft muted pulse on beats 1 & 3 for forward motion (BL-02, BL-04, BL-05)
+              if ((track.energy >= 3) && (barStep === 0 || barStep === 4) && absT >= cueAbsStart - 0.01) {
+                kick.triggerAttackRelease('C1', '16n', trigT, 0.36);
+              }
+            }
+          } else if (cue.type === 'emotionalOverlay') {
+            const track =
+              AUDIO_LIBRARY.emotionalOverlays[cue.id as keyof typeof AUDIO_LIBRARY.emotionalOverlays];
+            if (!track) continue;
+
+            const gain = new Tone.Gain(0).connect(masterBus);
+            const fade = Math.min(track.patch.attackSec, localDur * 0.35);
+            gain.gain.setValueAtTime(0.0001, localStart);
+            gain.gain.linearRampToValueAtTime(cue.volume, localStart + fade);
+            gain.gain.linearRampToValueAtTime(0.0001, localEnd);
+
+            track.patch.chordHz.forEach((hz, idx) => {
+              const osc = new Tone.Oscillator({
+                frequency: hz,
+                type: track.patch.wave,
+                detune: idx % 2 === 0 ? track.patch.detuneCents : -track.patch.detuneCents,
+              }).connect(gain);
+              osc.start(localStart).stop(localEnd);
+            });
+          } else if (cue.type === 'eventTrigger') {
+            const track =
+              AUDIO_LIBRARY.eventTriggers[cue.id as keyof typeof AUDIO_LIBRARY.eventTriggers];
+            if (!track) continue;
+
+            const gain = new Tone.Gain(0).connect(masterBus);
+            gain.gain.setValueAtTime(0.0001, localStart);
+            gain.gain.linearRampToValueAtTime(
+              cue.volume,
+              Math.min(localEnd, localStart + track.patch.attackSec)
+            );
+            gain.gain.exponentialRampToValueAtTime(0.0001, localEnd);
+
+            const osc = new Tone.Oscillator(track.patch.startHz, track.patch.wave).connect(gain);
+            osc.frequency.exponentialRampToValueAtTime(
+              Math.max(20, track.patch.endHz),
+              localEnd
+            );
+            osc.start(localStart).stop(localEnd);
+
+            if (track.patch.noiseBurst) {
+              const burst = new Tone.Noise('white');
+              const burstFilter = new Tone.Filter(1200, 'bandpass').connect(gain);
+              burst.connect(burstFilter);
+              burst.start(localStart).stop(Math.min(localEnd, localStart + 0.35));
+            }
+          }
+        }
+      },
+      safeDuration,
+      2,
+      MASTER_SAMPLE_RATE
+    );
+    musicBuffer = toneBuffer.get() || null;
   }
 
-  generateTimeline(): AudioEvent[] {
-    const duration = this.videoMetadata.duration;
-    if (duration <= 0) return [];
+  // Final sample-accurate mixdown in OfflineAudioContext with smart ducking around TTS
+  const offline = new OfflineAudioContext(2, totalSamples, MASTER_SAMPLE_RATE);
 
-    const phaseLength = duration / 6;
-    const arc = {
-      hook: { start: 0, end: phaseLength },
-      build: { start: phaseLength, end: phaseLength * 2.5 },
-      spike: { start: phaseLength * 2.5, end: phaseLength * 3.5 },
-      drop: { start: phaseLength * 3.5, end: phaseLength * 4.5 },
-      reflect: { start: phaseLength * 4.5, end: phaseLength * 5.5 },
-      neutral: { start: phaseLength * 5.5, end: duration }
-    };
+  if (musicBuffer) {
+    const musicSource = offline.createBufferSource();
+    musicSource.buffer = musicBuffer;
+    const duckGain = offline.createGain();
+    duckGain.gain.setValueAtTime(0.85, 0);
 
-    const timeline: AudioEvent[] = [];
+    for (const scene of scenes) {
+      if (!scene.ttsAudioBuffer) continue;
+      const speechAbsStart = Math.max(0, scene.startSec - 0.1);
+      const speechAbsEnd = scene.startSec + scene.ttsAudioBuffer.duration + 0.15;
+      if (speechAbsEnd <= safeStart || speechAbsStart >= windowEnd) continue;
 
-    // Map phases to categories
-    const mapping = {
-      hook: { base: 'BL-01', overlay: null, triggers: [] as string[] },
-      build: { base: 'BL-04', overlay: 'EO-03', triggers: ['ET-05'] },
-      spike: { base: 'BL-05', overlay: null, triggers: ['ET-01'] },
-      drop: { base: 'BL-06', overlay: 'EO-02', triggers: [] as string[] },
-      reflect: { base: 'BL-03', overlay: 'EO-04', triggers: [] as string[] },
-      neutral: { base: 'BL-03', overlay: 'EO-06', triggers: [] as string[] }
-    };
-
-    Object.entries(arc).forEach(([phase, range]) => {
-      const config = mapping[phase as keyof typeof mapping];
-      const pStart = range.start;
-      const pEnd = range.end;
-      const pDur = pEnd - pStart;
-
-      if (config.base) {
-        timeline.push({
-          type: 'baseLoop',
-          id: config.base,
-          startTime: pStart,
-          duration: pDur,
-          volume: 0.15
-        });
+      const localDuckStart = Math.max(0, speechAbsStart - safeStart);
+      const localDuckEnd = Math.min(safeDuration, speechAbsEnd - safeStart);
+      duckGain.gain.setTargetAtTime(0.22, localDuckStart, 0.06);
+      if (speechAbsEnd <= windowEnd) {
+        duckGain.gain.setTargetAtTime(0.85, localDuckEnd, 0.12);
       }
+    }
 
-      if (config.overlay) {
-        timeline.push({
-          type: 'emotionalOverlay',
-          id: config.overlay,
-          startTime: pStart,
-          duration: pDur,
-          volume: 0.12
-        });
-      }
-
-      config.triggers.forEach((tid, i) => {
-        timeline.push({
-          type: 'eventTrigger',
-          id: tid,
-          startTime: pStart + (i * 0.5),
-          duration: 2,
-          volume: 0.3
-        });
-      });
-    });
-
-    return timeline.sort((a, b) => a.startTime - b.startTime);
+    musicSource.connect(duckGain);
+    duckGain.connect(offline.destination);
+    musicSource.start(0);
   }
+
+  for (const scene of scenes) {
+    if (!scene.ttsAudioBuffer) continue;
+    const voiceAbsStart = scene.startSec;
+    const voiceAbsEnd = scene.startSec + scene.ttsAudioBuffer.duration;
+    if (voiceAbsEnd <= safeStart || voiceAbsStart >= windowEnd) continue;
+
+    const clipStartAbs = Math.max(safeStart, voiceAbsStart);
+    const clipEndAbs = Math.min(windowEnd, voiceAbsEnd);
+    const dur = clipEndAbs - clipStartAbs;
+    if (dur <= 0.01) continue;
+
+    const voiceSource = offline.createBufferSource();
+    voiceSource.buffer = scene.ttsAudioBuffer;
+    const voiceGain = offline.createGain();
+    voiceGain.gain.setValueAtTime(1.0, Math.max(0, clipStartAbs - safeStart));
+    voiceSource.connect(voiceGain);
+    voiceGain.connect(offline.destination);
+    voiceSource.start(
+      Math.max(0, clipStartAbs - safeStart),
+      Math.max(0, clipStartAbs - voiceAbsStart),
+      dur
+    );
+  }
+
+  return offline.startRendering();
+}
+
+/**
+ * Synthesizes procedural Tone.js music/SFX stems and mixes them with
+ * per-scene TTS AudioBuffers into one deterministic 48kHz stereo AudioBuffer.
+ */
+export async function renderMasterAudioMix(
+  totalDurationSec: number,
+  cues: ScheduledAudioCue[],
+  scenes: SynthesizedScene[],
+  enableMusic = true,
+  djRemix?: DjRemixConfig
+): Promise<AudioBuffer> {
+  return renderMasterAudioWindow(
+    0,
+    Math.max(1, totalDurationSec),
+    cues,
+    scenes,
+    enableMusic,
+    djRemix
+  );
 }
 
 export class AudioMixingEngine {
   private audioContext: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private dest: MediaStreamAudioDestinationNode | null = null;
-  private bufferCache: Map<string, AudioBuffer> = new Map();
-  private isInitialized = false;
-  private activeSources: { source: AudioBufferSourceNode, gain: GainNode }[] = [];
+  private masterGain: GainNode | null = null;
+  private activeSources = new Set<AudioBufferSourceNode>();
+  private streamToken = 0;
 
-  // Analyser node for Lip Sync & frequency analysis
-  public analyser: AnalyserNode | null = null;
-  public frequencyData: Uint8Array | null = null;
+  init() {
+    if (this.audioContext) return;
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    this.audioContext = new AudioCtx({ sampleRate: MASTER_SAMPLE_RATE });
+    this.masterGain = this.audioContext.createGain();
+    this.masterGain.gain.value = 1.0;
+    this.masterGain.connect(this.audioContext.destination);
+  }
 
-  constructor() {}
-
-  init(mediaElement?: HTMLMediaElement) {
-    if (this.isInitialized) return;
-    this.audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-    this.dest = this.audioContext.createMediaStreamDestination();
-    this.master = this.audioContext.createGain();
-    this.analyser = this.audioContext.createAnalyser();
-
-    this.analyser.fftSize = 256;
-    this.frequencyData = new Uint8Array(this.analyser.frequencyBinCount);
-
-    this.master.connect(this.analyser);
-    this.analyser.connect(this.audioContext.destination);
-    this.master.connect(this.dest);
-    this.master.gain.setValueAtTime(0.8, this.audioContext.currentTime);
-
-    if (mediaElement) {
-      const source = this.audioContext.createMediaElementSource(mediaElement);
-      source.connect(this.master);
+  async playFromOffset(buffer: AudioBuffer, offsetSec: number) {
+    this.init();
+    if (!this.audioContext || !this.masterGain) return;
+    if (this.audioContext.state === 'suspended') {
+      await this.audioContext.resume();
     }
-    this.isInitialized = true;
+    this.stop();
+
+    const safeOffset = Math.max(0, Math.min(offsetSec, Math.max(0, buffer.duration - 0.05)));
+    const source = this.audioContext.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.masterGain);
+    source.start(0, safeOffset);
+    this.activeSources.add(source);
+    source.onended = () => {
+      this.activeSources.delete(source);
+      source.disconnect();
+    };
   }
 
-  async loadTrack(url: string, id: string): Promise<AudioBuffer | null> {
-    if (this.bufferCache.has(id)) return this.bufferCache.get(id)!;
-    if (!this.audioContext) throw new Error("AudioContext not initialized");
-
-    try {
-      const response = await fetch(url, { mode: 'cors' });
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-      const arrayBuffer = await response.arrayBuffer();
-      const audioBuffer = await this.audioContext.decodeAudioData(arrayBuffer);
-      this.bufferCache.set(id, audioBuffer);
-      return audioBuffer;
-    } catch (error) {
-      console.warn(`Failed to track: ${url}`, error);
-      return null;
+  /**
+   * Streams long-form (15-25 min) timelines chunk-by-chunk using small 20s AudioBuffers
+   * instead of retaining a single 450MB+ monolithic AudioBuffer in browser RAM.
+   */
+  async playStreamed(
+    offsetSec: number,
+    totalDurationSec: number,
+    renderChunk: (startSec: number, durationSec: number) => Promise<AudioBuffer>
+  ) {
+    this.init();
+    if (!this.audioContext || !this.masterGain) return;
+    if (this.audioContext.state === 'suspended') {
+      await this.audioContext.resume();
     }
+    this.stop();
+
+    const myToken = ++this.streamToken;
+    const chunkSec = 20;
+    let cursor = Math.max(0, Math.min(offsetSec, Math.max(0, totalDurationSec - 0.05)));
+    let nextCtxStart = this.audioContext.currentTime + 0.04;
+
+    const scheduleLoop = async () => {
+      while (this.streamToken === myToken && cursor < totalDurationSec - 0.02 && this.audioContext && this.masterGain) {
+        const dur = Math.min(chunkSec, totalDurationSec - cursor);
+        const buf = await renderChunk(cursor, dur);
+        if (this.streamToken !== myToken || !this.audioContext || !this.masterGain) break;
+
+        const src = this.audioContext.createBufferSource();
+        src.buffer = buf;
+        src.connect(this.masterGain);
+        const startAt = Math.max(this.audioContext.currentTime + 0.01, nextCtxStart);
+        src.start(startAt);
+        this.activeSources.add(src);
+        src.onended = () => {
+          this.activeSources.delete(src);
+          src.disconnect();
+        };
+
+        nextCtxStart = startAt + buf.duration;
+        cursor += dur;
+
+        // Wait until ~4 seconds before this chunk ends before rendering the next 20s window
+        const waitMs = Math.max(250, (nextCtxStart - this.audioContext.currentTime - 4) * 1000);
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+    };
+
+    void scheduleLoop();
   }
 
-  async playTimeline(timeline: AudioEvent[]) {
-    if (!this.audioContext || !this.master) return;
-
-    // Load all missing buffers first
-    await Promise.all(timeline.map(async (event) => {
-      let url = "";
-      if (event.type === 'baseLoop') url = (AUDIO_LIBRARY.baseLoops as any)[event.id].audioUrl;
-      if (event.type === 'emotionalOverlay') url = (AUDIO_LIBRARY.emotionalOverlays as any)[event.id].audioUrl;
-      if (event.type === 'eventTrigger') url = (AUDIO_LIBRARY.eventTriggers as any)[event.id].audioUrl;
-      
-      const buffer = await this.loadTrack(url, event.id);
-      if (buffer) event.buffer = buffer;
-    }));
-
-    const now = this.audioContext.currentTime;
-
-    timeline.forEach(event => {
-      if (!event.buffer || !this.audioContext || !this.master) return;
-
-      const source = this.audioContext.createBufferSource();
-      source.buffer = event.buffer;
-      source.loop = event.type !== 'eventTrigger';
-
-      const gainNode = this.audioContext.createGain();
-      gainNode.gain.setValueAtTime(event.volume, now + event.startTime);
-      
-      // Simple fade out at the end of the event
-      gainNode.gain.setTargetAtTime(0, now + event.startTime + event.duration - 0.2, 0.1);
-
-      source.connect(gainNode);
-      gainNode.connect(this.master);
-      
-      source.start(now + event.startTime);
-      source.stop(now + event.startTime + event.duration);
-
-      const activeEntry = { source, gain: gainNode };
-      this.activeSources.push(activeEntry);
-
-      // Memory Leak Fix: Clean up nodes when they finish playing
-      source.onended = () => {
-        source.disconnect();
-        gainNode.disconnect();
-        this.activeSources = this.activeSources.filter(s => s !== activeEntry);
-      };
-    });
-  }
-
-  stopAll() {
-    this.activeSources.forEach(({ source }) => {
-      try { source.stop(); } catch(e) {}
-    });
-    this.activeSources = [];
-  }
-
-  getStream() {
-    return this.dest?.stream || null;
-  }
-
-  getAudioFrequencyData(): Uint8Array | null {
-    if (this.analyser && this.frequencyData) {
-      this.analyser.getByteFrequencyData(this.frequencyData);
-      return this.frequencyData;
+  stop() {
+    this.streamToken += 1;
+    for (const src of this.activeSources) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore already-stopped source
+      }
     }
-    return null;
+    this.activeSources.clear();
   }
 
-  applySmartDucking(isSpeechDetected: boolean) {
-    if (!this.audioContext || !this.master) return;
-    const now = this.audioContext.currentTime;
-    const targetGain = isSpeechDetected ? 0.3 : 0.8;
-    this.master.gain.setTargetAtTime(targetGain, now, 0.1);
-  }
-
-  triggerEvent(type: 'whoosh' | 'chime') {
-    // Legacy support for synth triggers
-    if (!this.audioContext || !this.master) return;
-    const now = this.audioContext.currentTime;
-    const osc = this.audioContext.createOscillator();
-    const g = this.audioContext.createGain();
-    
-    if (type === 'whoosh') {
-      osc.frequency.setValueAtTime(400, now);
-      osc.frequency.exponentialRampToValueAtTime(100, now + 0.3);
-      g.gain.setValueAtTime(0.3, now);
-      g.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.exponentialRampToValueAtTime(440, now + 0.5);
-      g.gain.setValueAtTime(0.2, now);
-      g.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+  dispose() {
+    this.stop();
+    if (this.audioContext) {
+      void this.audioContext.close();
+      this.audioContext = null;
+      this.masterGain = null;
     }
-    
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.5);
-  }
-
-  resume() {
-    this.audioContext?.resume();
-  }
-
-  suspend() {
-    this.audioContext?.suspend();
   }
 }
