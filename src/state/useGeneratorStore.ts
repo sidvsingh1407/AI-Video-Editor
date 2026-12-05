@@ -208,15 +208,38 @@ export function useGeneratorStore() {
     if (prevUrl) URL.revokeObjectURL(prevUrl);
     const blobUrl = URL.createObjectURL(file);
     localClipUrlsRef.current[sceneId] = blobUrl;
-    const kind: 'video' | 'image' = file.type.startsWith('video/') ? 'video' : 'image';
+
+    const lowerName = file.name.toLowerCase();
+    const kind: 'video' | 'image' | 'vrm' | 'lottie' | 'rive' = lowerName.endsWith('.vrm')
+      ? 'vrm'
+      : lowerName.endsWith('.json')
+        ? 'lottie'
+        : lowerName.endsWith('.riv')
+          ? 'rive'
+          : file.type.startsWith('video/')
+            ? 'video'
+            : 'image';
+
+    const autoMode =
+      kind === 'vrm'
+        ? ('anime_vrm' as const)
+        : kind === 'lottie'
+          ? ('lottie_animation' as const)
+          : kind === 'rive'
+            ? ('rive_animation' as const)
+            : ('animated_video' as const);
 
     setState((prev) => {
       const nextScenes = prev.plan
-        ? prev.plan.scenes.map((s) =>
-            s.id === sceneId && s.visualMode !== 'stock_broll' && s.visualMode !== 'split_diagram'
-              ? { ...s, visualMode: 'animated_video' as const }
-              : s
-          )
+        ? prev.plan.scenes.map((s) => {
+            if (s.id !== sceneId) return s;
+            if (kind === 'vrm' || kind === 'lottie' || kind === 'rive') {
+              return { ...s, visualMode: autoMode };
+            }
+            return s.visualMode !== 'stock_broll' && s.visualMode !== 'split_diagram'
+              ? { ...s, visualMode: autoMode }
+              : s;
+          })
         : null;
       return {
         ...prev,

@@ -7,6 +7,7 @@ import {
 } from '../lib/audioEngine';
 import { searchStockAssets } from '../services/aiService';
 import type {
+  CustomSceneAsset,
   DjRemixConfig,
   LoadedStockMedia,
   LocalSceneClip,
@@ -15,6 +16,7 @@ import type {
   SynthesizedScene,
   TimelineBundle,
 } from '../types';
+import { preloadVrmAsset } from './animeVrmRenderer';
 import { alignWordsProportionally, normalizeWhisperChunks } from './captionAligner';
 
 export class AssetRegistry {
@@ -53,12 +55,14 @@ export class AssetRegistry {
 export function reconcileSceneDurations(
   scenes: ScenePlan[],
   ttsDurationsSec: Array<number | null>,
-  pausePadSec = 0.45
+  pausePadSec = 0.4
 ): Array<{ startSec: number; endSec: number; actualDurationSec: number }> {
   let cursor = 0;
   return scenes.map((scene, i) => {
     const ttsDur = ttsDurationsSec[i];
-    const spokenWithPad = ttsDur && ttsDur > 0 ? ttsDur + pausePadSec : 0;
+    // Dual-host conversational turns use tighter 0.18s turn-taking gaps
+    const effectivePad = scene.speakerLabel ? Math.min(pausePadSec, 0.18) : pausePadSec;
+    const spokenWithPad = ttsDur && ttsDur > 0 ? ttsDur + effectivePad : 0;
     const actualDurationSec = Number(Math.max(scene.minDurationSec, spokenWithPad).toFixed(3));
     const startSec = Number(cursor.toFixed(3));
     const endSec = Number((cursor + actualDurationSec).toFixed(3));
@@ -380,9 +384,47 @@ export async function synthesizeTimelineBundle(
     });
 
     // 1. Run TTS (if enabled) + Local/Stock media fetches concurrently
-    const stockPromises = plan.scenes.map(async (scene): Promise<{ media?: LoadedStockMedia; fallbackReason?: string }> => {
+    const stockPromises = plan.scenes.map(async (scene): Promise<{ media?: LoadedStockMedia; customAsset?: CustomSceneAsset; fallbackReason?: string }> => {
       const localClip = options.localSceneClips?.[scene.id];
       if (localClip) {
+        if (localClip.kind === 'vrm') {
+          await preloadVrmAsset(localClip.blobUrl);
+          return {
+            customAsset: { kind: 'vrm', blobUrl: localClip.blobUrl, fileName: localClip.fileName },
+          };
+        }
+        if (localClip.kind === 'lottie') {
+          try {
+            const resp = await fetch(localClip.blobUrl);
+            const lottieData = (await resp.json()) as Record<string, unknown>;
+            return {
+              customAsset: {
+                kind: 'lottie',
+                blobUrl: localClip.blobUrl,
+                fileName: localClip.fileName,
+                lottieData,
+              },
+            };
+          } catch {
+            return { fallbackReason: `Failed to parse Lottie JSON "${localClip.fileName}" — using built-in preset.` };
+          }
+        }
+        if (localClip.kind === 'rive') {
+          try {
+            const resp = await fetch(localClip.blobUrl);
+            const riveBuffer = await resp.arrayBuffer();
+            return {
+              customAsset: {
+                kind: 'rive',
+                blobUrl: localClip.blobUrl,
+                fileName: localClip.fileName,
+                riveBuffer,
+              },
+            };
+          } catch {
+            return { fallbackReason: `Failed to load Rive file "${localClip.fileName}" — using fallback preview.` };
+          }
+        }
         const loadedLocal = await loadLocalClipMedia(localClip, registry);
         if (loadedLocal) return { media: loadedLocal };
       }
@@ -485,6 +527,7 @@ export async function synthesizeTimelineBundle(
         ttsAudioBuffer,
         captions,
         stockMedia: stock.media,
+        customAsset: stock.customAsset,
         fallbackReason: stock.fallbackReason,
       });
     }

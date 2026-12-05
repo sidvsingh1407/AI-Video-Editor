@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, Film, Volume2 } from 'lucide-react';
 import { AudioMixingEngine } from '../lib/audioEngine';
 import { renderTimelineFrame } from '../engine/sceneRenderer';
+import { ensureGoogleFontLoaded } from '../lib/fontLoader';
 import type { TimelineBundle } from '../types';
 
 interface PreviewPlayerProps {
@@ -26,7 +27,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [exportFps, setExportFps] = useState<number>(() =>
-    timeline.totalDurationSec > 180 ? 15 : 30
+    timeline.totalDurationSec > 600 ? 24 : 30
   );
   const [streamToDisk, setStreamToDisk] = useState<boolean>(
     () => timeline.totalDurationSec > 300
@@ -42,10 +43,14 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
   useEffect(() => {
     audioRef.current = new AudioMixingEngine();
+    if (timeline.plan.brandDna) {
+      void ensureGoogleFontLoaded(timeline.plan.brandDna.typography.headingFont);
+      void ensureGoogleFontLoaded(timeline.plan.brandDna.typography.bodyFont);
+    }
     return () => {
       audioRef.current?.dispose();
     };
-  }, []);
+  }, [timeline.plan.brandDna]);
 
   // Draw current frame whenever timeline or scrubbed position changes
   useEffect(() => {

@@ -194,7 +194,9 @@ export const StoryboardEditor: React.FC<StoryboardEditorProps> = ({
           const supportsStock =
             scene.visualMode === 'stock_broll' || scene.visualMode === 'split_diagram';
           const supportsStickPose =
-            scene.visualMode === 'stick_character' || scene.visualMode === 'rough_sketch';
+            scene.visualMode === 'stick_character' ||
+            scene.visualMode === 'rough_sketch' ||
+            scene.visualMode === 'anime_vrm';
 
           return (
             <div
@@ -534,10 +536,10 @@ export const StoryboardEditor: React.FC<StoryboardEditorProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-gray-200 hover:border-blue-400 text-[11px] font-semibold text-gray-700 cursor-pointer">
                   <Upload className="w-3.5 h-3.5 text-blue-600" />
-                  Upload Animated Video / GIF / Clip
+                  Upload Clip / .vrm / .json (Lottie) / .riv
                   <input
                     type="file"
-                    accept="video/*,image/gif,image/*"
+                    accept="video/*,image/gif,image/*,.vrm,.json,.riv"
                     disabled={disabled}
                     onChange={(e) => {
                       const f = e.target.files?.[0];

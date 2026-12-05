@@ -39,6 +39,14 @@ export interface LoadedStockMedia {
   imageEl?: HTMLImageElement;
 }
 
+export interface CustomSceneAsset {
+  kind: 'vrm' | 'lottie' | 'rive';
+  blobUrl: string;
+  fileName: string;
+  lottieData?: Record<string, unknown>;
+  riveBuffer?: ArrayBuffer;
+}
+
 export interface SynthesizedScene extends ScenePlan {
   actualDurationSec: number;
   startSec: number;
@@ -46,6 +54,7 @@ export interface SynthesizedScene extends ScenePlan {
   ttsAudioBuffer?: AudioBuffer;
   captions?: CaptionSegment;
   stockMedia?: LoadedStockMedia;
+  customAsset?: CustomSceneAsset;
   fallbackReason?: string;
 }
 
@@ -73,7 +82,7 @@ export interface TimelineBundle {
 
 export interface LocalSceneClip {
   blobUrl: string;
-  kind: 'video' | 'image';
+  kind: 'video' | 'image' | 'vrm' | 'lottie' | 'rive';
   fileName: string;
 }
 
@@ -111,4 +120,38 @@ export interface PipelineProgress {
   percent: number;
   message: string;
   detail?: string;
+}
+
+export interface CorpusSpan {
+  spanId: string;
+  sourceId: string;
+  index: number;
+  heading?: string;
+  text: string;
+  keywords: string[];
+}
+
+export interface NotebookSource {
+  id: string;
+  title: string;
+  kind: 'text' | 'url' | 'file';
+  domain?: string;
+  wordCount: number;
+  spans: CorpusSpan[];
+  createdAt: number;
+}
+
+export type PostAspectRatio = '1:1' | '4:5' | '9:16' | '16:9';
+
+export interface BrandPostSpec {
+  id: string;
+  headline: string;
+  subhead: string;
+  ctaText: string;
+  badgeText: string;
+  aspectRatio: PostAspectRatio;
+  layoutVariant: 'studio_hero' | 'editorial_card' | 'bold_promo' | 'stat_spotlight';
+  productImageUrl?: string;
+  metricValue?: string;
+  metricLabel?: string;
 }

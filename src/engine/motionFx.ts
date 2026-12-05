@@ -1,5 +1,6 @@
 import type {
   AmbientFx,
+  BusinessDna,
   CameraMotion,
   ColorTheme,
   MoodPhase,
@@ -73,10 +74,32 @@ const PALETTES: Record<Exclude<ColorTheme, 'auto_mood'>, ThemePalette> = {
   },
 };
 
+function isHexLight(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.62;
+}
+
 export function resolveThemePalette(
   colorTheme: ColorTheme | undefined,
-  _moodPhase: MoodPhase
+  _moodPhase: MoodPhase,
+  brandDna?: BusinessDna
 ): ThemePalette {
+  if (brandDna && (!colorTheme || colorTheme === 'auto_mood')) {
+    const isLight = isHexLight(brandDna.palette.background);
+    return {
+      bg1: brandDna.palette.background,
+      bg2: brandDna.palette.surface,
+      text: brandDna.palette.text,
+      mutedText: isLight ? 'rgba(15, 23, 42, 0.72)' : 'rgba(226, 232, 240, 0.78)',
+      cardBg: isLight ? 'rgba(255, 255, 255, 0.88)' : `${brandDna.palette.surface}cc`,
+      accent: brandDna.palette.accent,
+      isLight,
+    };
+  }
   const key =
     !colorTheme || colorTheme === 'auto_mood' ? 'midnight_tech' : colorTheme;
   return PALETTES[key] || PALETTES.midnight_tech;

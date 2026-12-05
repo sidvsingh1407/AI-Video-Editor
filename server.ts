@@ -4,6 +4,9 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { createPlanner } from './server/aiPlanner';
 import { fetchAllowlistedMedia, searchStockMedia } from './server/mediaProxy';
+import { extractBusinessDnaFromUrl } from './server/brandExtractor';
+import { extractSourceFromUrl, extractTextFromPdfBuffer } from './server/sourceExtractor';
+import { generateStudioBackdropImage } from './server/imageGenerator';
 
 function createSimpleRateLimiter(maxRequests: number, windowMs: number) {
   const hits = new Map<string, { count: number; resetAt: number }>();
@@ -61,6 +64,25 @@ async function startServer() {
     });
   });
 
+  app.post('/api/media/generate-image', planRateLimiter, async (req, res) => {
+    const body = (req.body || {}) as { prompt?: string; aspectRatio?: '1:1' | '4:5' | '9:16' | '16:9' };
+    const controller = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    const result = await generateStudioBackdropImage({
+      geminiApiKey: process.env.GEMINI_API_KEY,
+      prompt: String(body.prompt || ''),
+      aspectRatio: body.aspectRatio,
+      signal: controller.signal,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ dataUrl: result.dataUrl });
+  });
+
   app.get('/api/media/search', mediaRateLimiter, async (req, res) => {
     const q = String(req.query.q || '').trim();
     const aspectRatio = req.query.aspectRatio === '9:16' ? '9:16' : '16:9';
@@ -108,6 +130,69 @@ async function startServer() {
       });
     }
   });
+
+  app.post('/api/brand/extract', mediaRateLimiter, async (req, res) => {
+    const rawUrl = String((req.body as { url?: unknown })?.url || '').trim();
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Website url is required' });
+      return;
+    }
+    const controller = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    const result = await extractBusinessDnaFromUrl(rawUrl, controller.signal);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ brandDna: result.brandDna });
+  });
+
+  app.post('/api/sources/extract', mediaRateLimiter, async (req, res) => {
+    const rawUrl = String((req.body as { url?: unknown })?.url || '').trim();
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Source url is required' });
+      return;
+    }
+    const controller = new AbortController();
+    req.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    const result = await extractSourceFromUrl(rawUrl, controller.signal);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      title: result.title,
+      domain: result.domain,
+      text: result.text,
+    });
+  });
+
+  app.post(
+    '/api/sources/extract-pdf',
+    mediaRateLimiter,
+    express.raw({ type: 'application/pdf', limit: '10mb' }),
+    (req, res) => {
+      const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (buf.length < 16) {
+        res.status(400).json({ error: 'Valid PDF binary body is required' });
+        return;
+      }
+      const text = extractTextFromPdfBuffer(buf);
+      if (text.length < 20) {
+        res.status(422).json({
+          error: 'Could not extract readable text from this PDF (may be scanned images).',
+        });
+        return;
+      }
+      res.json({ text });
+    }
+  );
 
   app.get('/api/health', (_req, res) => {
     res.json({

@@ -23,7 +23,7 @@ STRICT CONTRACT RULES:
 1. "version" MUST be "1.0".
 2. "targetDurationSec" MUST match the requested duration clamped to [5, 1500] (up to 25 minutes).
 3. "scenes" MUST contain 2 to 80 ordered scenes (index 0..N-1). Sum of "minDurationSec" should approximate "targetDurationSec". Each "minDurationSec" is in [1.5, 120]. For long-form videos (> 180s), use 15 to 60 well-paced scenes of 15-45s each.
-4. "visualMode" MUST be one of: "product_ui", "rough_sketch", "stick_character", "animated_video", "dj_visualizer", "kinetic_type", "data_chart", "code_terminal", "quote_card", "stock_broll", "split_diagram".
+4. "visualMode" MUST be one of: "product_ui", "rough_sketch", "stick_character", "anime_vrm", "anime_motion", "lottie_animation", "rive_animation", "animated_video", "dj_visualizer", "kinetic_type", "data_chart", "code_terminal", "quote_card", "stock_broll", "split_diagram".
 5. "moodPhase" MUST be one of: "hook", "build", "spike", "drop", "reflect", "neutral".
 6. "transitionIn" MUST be one of: "cut", "fade", "slide", "zoom", "wipe", "glitch".
 7. Optional scene motion/style fields: "cameraMotion" ("static"|"ken_burns_in"|"ken_burns_out"|"steadicam_float"|"shake_impact"), "ambientFx" ("none"|"grid_drift"|"starfield_particles"|"aurora_glow"|"waveform_bars"|"film_grain"), "colorTheme" ("auto_mood"|"midnight_tech"|"ivory_whiteboard"|"crimson_alert"|"emerald_growth"|"cyber_neon"|"warm_editorial"), "stickPose" ("explain"|"walk"|"think"|"point"|"celebrate"|"shock").
@@ -272,8 +272,41 @@ export function createPlanner(deps: PlannerDependencies) {
       }
 
       const req = normalized.parsed;
+      let enrichedTopic = req.prompt;
+
+      // Two-Pass Writer -> Visual Director for live Gemini long-form / grounded requests (>= 60s)
+      if (deps.geminiApiKey && !deps.generateWithGemini && req.targetDurationSec >= 60) {
+        try {
+          const ai = new GoogleGenAI({ apiKey: deps.geminiApiKey });
+          const writerRes = await ai.models.generateContent({
+            model: geminiModel,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `Draft a crisp, engaging ${Math.round(req.targetDurationSec)}s spoken-word script outline (~${Math.round(req.targetDurationSec * 2.1)} words) with clear chapter beats, vivid analogies, and natural conversational phrasing for:\n\n${req.prompt}`,
+                  },
+                ],
+              },
+            ],
+            config: {
+              systemInstruction:
+                'You are an editorial documentary & podcast writer. Produce natural spoken beats with zero URLs or markdown code.',
+              temperature: 0.55,
+              abortSignal: signal,
+            },
+          });
+          if (writerRes.text && writerRes.text.trim().length > 60) {
+            enrichedTopic = `${req.prompt}\n\n[WRITER_SCRIPT_OUTLINE]\n${writerRes.text.trim().slice(0, 14000)}`;
+          }
+        } catch {
+          // Non-fatal: proceed directly to single-pass Visual Director
+        }
+      }
+
       const userEnvelope = JSON.stringify({
-        topic_or_script: req.prompt,
+        topic_or_script: enrichedTopic,
         constraints: {
           targetDurationSec: req.targetDurationSec,
           aspectRatio: req.aspectRatio,

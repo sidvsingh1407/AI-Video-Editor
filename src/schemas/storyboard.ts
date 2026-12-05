@@ -47,6 +47,10 @@ export const VisualModeSchema = z.enum([
   'product_ui',
   'rough_sketch',
   'stick_character',
+  'anime_vrm',
+  'anime_motion',
+  'lottie_animation',
+  'rive_animation',
   'animated_video',
   'dj_visualizer',
   'kinetic_type',
@@ -62,6 +66,10 @@ export const VISUAL_MODE_LABELS: Record<VisualMode, string> = {
   product_ui: 'Product UI / SaaS Showcase',
   rough_sketch: 'Whiteboard Diagram (Rough.js)',
   stick_character: 'Stick-Human Presenter',
+  anime_vrm: '3D Anime Avatar (Three-VRM)',
+  anime_motion: 'Anime.js 2D Cel-Shaded FX',
+  lottie_animation: 'Lottie Vector Animation',
+  rive_animation: 'Rive Interactive Rig (.riv)',
   animated_video: 'Animated Video / Uploaded Clip',
   dj_visualizer: 'DJ Turntable & Beat Visualizer',
   kinetic_type: 'Kinetic Typography',
@@ -200,6 +208,59 @@ export const NormalizedRectSchema = z
   });
 export type NormalizedRect = z.infer<typeof NormalizedRectSchema>;
 
+export const HexColorSchema = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, { message: 'Must be a 6-digit hex color like #38bdf8' });
+
+export const BusinessDnaSchema = z
+  .object({
+    brandName: SafeTextSchema(1, 80),
+    domain: SafeTextSchema(1, 120).optional(),
+    tagline: SafeTextSchema(1, 160),
+    industry: SafeTextSchema(1, 80).optional(),
+    palette: z
+      .object({
+        primary: HexColorSchema,
+        secondary: HexColorSchema,
+        background: HexColorSchema,
+        surface: HexColorSchema,
+        accent: HexColorSchema,
+        text: HexColorSchema,
+      })
+      .strict(),
+    typography: z
+      .object({
+        headingFont: SafeTextSchema(1, 80),
+        bodyFont: SafeTextSchema(1, 80),
+      })
+      .strict(),
+    toneTags: z.array(SafeTextSchema(1, 40)).min(1).max(6),
+    valueProps: z.array(SafeTextSchema(1, 140)).min(1).max(6),
+    ctaText: SafeTextSchema(1, 50).optional(),
+    aestheticStyle: z
+      .enum([
+        'minimal_editorial',
+        'bold_tech',
+        'warm_lifestyle',
+        'high_contrast_studio',
+        'playful_modern',
+      ])
+      .default('bold_tech'),
+  })
+  .strict();
+export type BusinessDna = z.infer<typeof BusinessDnaSchema>;
+
+export const SceneCitationSchema = z
+  .object({
+    label: SafeTextSchema(1, 24),
+    sourceId: SafeTextSchema(1, 32),
+    spanId: SafeTextSchema(1, 32),
+    sourceTitle: SafeTextSchema(1, 100),
+    excerpt: SafeTextSchema(1, 240),
+  })
+  .strict();
+export type SceneCitation = z.infer<typeof SceneCitationSchema>;
+
 export const ScenePlanSchema = z
   .object({
     id: SafeTextSchema(1, 64),
@@ -222,6 +283,8 @@ export const ScenePlanSchema = z
     baseLoop: z.enum(BASE_LOOP_IDS).optional(),
     emotionalOverlay: z.enum(EMOTIONAL_OVERLAY_IDS).optional(),
     eventTrigger: z.enum(EVENT_TRIGGER_IDS).optional(),
+    speakerLabel: SafeTextSchema(1, 40).optional(),
+    citations: z.array(SceneCitationSchema).max(4).optional(),
     selectedStockUrl: z
       .string()
       .refine((v) => v.startsWith('/api/media/proxy?url='), {
@@ -253,6 +316,7 @@ export const StoryboardPlanSchema = z
     scenes: z.array(ScenePlanSchema).min(1).max(120),
     audioArc: z.array(AudioCuePlanSchema).min(1).max(24),
     assumptions: z.array(SafeTextSchema(1, 200)).max(10).default([]),
+    brandDna: BusinessDnaSchema.optional(),
   })
   .strict()
   .refine(

@@ -8,6 +8,10 @@ import {
   type ThemePalette,
 } from './motionFx';
 import { drawStickHuman } from './stickRig';
+import { drawAnimeVrmScene } from './animeVrmRenderer';
+import { drawLottieScene } from './lottieRenderer';
+import { drawAnimeMotionScene } from './animeMotionRenderer';
+import { drawRiveScene } from './riveRenderer';
 
 function hashSeed(input: string): number {
   let h = 2166136261;
@@ -1087,6 +1091,77 @@ export function findActiveSceneAtTime(
   return scenes[scenes.length - 1];
 }
 
+function drawStudioHud(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  scene: SynthesizedScene,
+  timeline: TimelineBundle,
+  palette: ThemePalette,
+  progress: number,
+  audioEnergy: number
+) {
+  const padX = Math.round(width * 0.032);
+  const topY = Math.round(height * 0.032);
+  const pillH = 28;
+  ctx.save();
+  ctx.font = '600 12px "Inter", sans-serif';
+  ctx.textBaseline = 'middle';
+
+  // Left pill: Speaker label (NotebookLM Dual-Host) or Brand DNA badge (Pomelli)
+  const leftLabel =
+    scene.speakerLabel ||
+    (timeline.plan.brandDna ? timeline.plan.brandDna.brandName : '');
+  if (leftLabel) {
+    const textW = ctx.measureText(leftLabel).width;
+    const pillW = textW + 34;
+    ctx.fillStyle = palette.isLight ? 'rgba(255,255,255,0.85)' : 'rgba(15, 23, 42, 0.72)';
+    ctx.strokeStyle = `${palette.accent}88`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(padX, topY, pillW, pillH, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    // Audio-reactive speaker indicator dot
+    const dotR = 3.5 + Math.min(2.5, audioEnergy * 4);
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.arc(padX + 14, topY + pillH / 2, dotR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = palette.text;
+    ctx.textAlign = 'left';
+    ctx.fillText(leftLabel, padX + 24, topY + pillH / 2);
+  }
+
+  // Right pill: Span-level Provenance Citation (NotebookLM)
+  const firstCitation = scene.citations?.[0];
+  if (firstCitation) {
+    const citeText = `${firstCitation.label} ${firstCitation.sourceTitle}`.slice(0, 38);
+    const textW = ctx.measureText(citeText).width;
+    const pillW = textW + 24;
+    const rx = width - padX - pillW;
+    ctx.fillStyle = palette.isLight ? 'rgba(255,255,255,0.85)' : 'rgba(15, 23, 42, 0.72)';
+    ctx.strokeStyle = `${palette.accent}66`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(rx, topY, pillW, pillH, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = palette.accent;
+    ctx.textAlign = 'center';
+    ctx.fillText(citeText, rx + pillW / 2, topY + pillH / 2);
+  }
+
+  // Subtle top scene-beat progress hairline (gives 8s scenes clear forward momentum)
+  ctx.fillStyle = `${palette.accent}44`;
+  ctx.fillRect(0, 0, width * progress, 3);
+
+  ctx.restore();
+}
+
 export function renderTimelineFrame(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -1101,7 +1176,11 @@ export function renderTimelineFrame(
     return;
   }
 
-  const palette = resolveThemePalette(scene.colorTheme, scene.moodPhase);
+  const palette = resolveThemePalette(
+    scene.colorTheme,
+    scene.moodPhase,
+    timeline.plan.brandDna
+  );
   const localTime = Math.max(0, timeSec - scene.startSec);
   const progress = Math.min(1, localTime / Math.max(0.1, scene.actualDurationSec));
   const audioEnergy = getAudioEnergyAtTime(timeline, timeSec);
@@ -1164,6 +1243,14 @@ export function renderTimelineFrame(
     drawProductUiScene(ctx, scene, width, height, progress, palette, timeSec);
   } else if (scene.visualMode === 'stick_character') {
     drawStickCharacterScene(ctx, scene, width, height, progress, palette, timeSec, audioEnergy);
+  } else if (scene.visualMode === 'anime_vrm') {
+    drawAnimeVrmScene(ctx, scene, width, height, progress, palette, timeSec, audioEnergy);
+  } else if (scene.visualMode === 'anime_motion') {
+    drawAnimeMotionScene(ctx, scene, width, height, progress, palette, timeSec, localTime, audioEnergy);
+  } else if (scene.visualMode === 'lottie_animation') {
+    drawLottieScene(ctx, scene, width, height, progress, palette, localTime, audioEnergy);
+  } else if (scene.visualMode === 'rive_animation') {
+    drawRiveScene(ctx, scene, width, height, progress, palette, timeSec, audioEnergy);
   } else if (scene.visualMode === 'data_chart') {
     drawDataChartScene(ctx, scene, width, height, progress, palette);
   } else if (scene.visualMode === 'code_terminal') {
@@ -1200,6 +1287,9 @@ export function renderTimelineFrame(
 
   // Captions always rendered crisp on top
   drawCaptions(ctx, scene, width, height, timeSec, palette);
+
+  // NotebookLM Speaker/Citation HUD & Pomelli Brand Badge
+  drawStudioHud(ctx, width, height, scene, timeline, palette, progress, audioEnergy);
 
   // Subtle timeline progress hairline at bottom
   const totalRatio = Math.min(1, Math.max(0, timeSec / Math.max(0.1, timeline.totalDurationSec)));

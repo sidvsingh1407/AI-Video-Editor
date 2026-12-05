@@ -9,7 +9,11 @@ import {
   Mic,
   Music,
   PlusSquare,
+  BookOpen,
+  Palette,
 } from 'lucide-react';
+import { NotebookStudioTab } from './NotebookStudioTab';
+import { PomelliStudioTab } from './PomelliStudioTab';
 import {
   AMBIENT_FX_LABELS,
   BASE_LOOP_IDS,
@@ -104,6 +108,17 @@ const SAMPLE_SCRIPTS: Array<{
       'Stop waiting for slow cloud video queues.\nYour browser already has hardware encoding built right in.\nRender crisp vertical Reels in seconds with zero servers.',
   },
   {
+    label: 'Anime 3D Avatar + Cel-FX',
+    title: '3D Anime Presenter Showcase',
+    visualMode: 'anime_vrm',
+    baseLoop: 'BL-04',
+    aspectRatio: '16:9',
+    ambientFx: 'starfield_particles',
+    colorTheme: 'cyber_neon',
+    script:
+      'Welcome to NovaCut Anime Studio, rendering a real-time cel-shaded 3D presenter right inside your browser.\nUpload any custom VRM avatar, Lottie JSON, or Rive rig and export deterministic MP4 video.',
+  },
+  {
     label: 'Stick Presenter + Whiteboard',
     title: 'How Stick-Human Explainers Work',
     visualMode: 'stick_character',
@@ -157,7 +172,7 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
   onSubmitAI,
   onSubmitManual,
 }) => {
-  const [mode, setMode] = useState<'script' | 'ai'>('script');
+  const [mode, setMode] = useState<'script' | 'ai' | 'notebook' | 'pomelli'>('script');
 
   useEffect(() => {
     if (plannerConfigured === true && !initialRequest) {
@@ -224,21 +239,39 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-xl bg-black text-white flex items-center justify-center">
-            {mode === 'script' ? <FileText className="w-4 h-4" /> : <Wand2 className="w-4 h-4" />}
+            {mode === 'script' ? (
+              <FileText className="w-4 h-4" />
+            ) : mode === 'notebook' ? (
+              <BookOpen className="w-4 h-4" />
+            ) : mode === 'pomelli' ? (
+              <Palette className="w-4 h-4" />
+            ) : (
+              <Wand2 className="w-4 h-4" />
+            )}
           </div>
           <div>
             <h2 className="font-bold text-base tracking-tight">
-              {mode === 'script' ? 'Direct Script Studio (No API Key)' : 'AI Topic Planner'}
+              {mode === 'script'
+                ? 'Direct Script Studio (No API Key)'
+                : mode === 'notebook'
+                  ? 'NotebookLM Grounded Studio'
+                  : mode === 'pomelli'
+                    ? 'Pomelli Brand & Post Studio'
+                    : 'AI Topic Planner'}
             </h2>
             <p className="text-xs text-gray-500">
               {mode === 'script'
                 ? 'Paste your script or build scene-by-scene — pick voice, background, and music per scene.'
-                : 'Generate a multi-scene storyboard from a short topic via Gemini or Groq.'}
+                : mode === 'notebook'
+                  ? 'Ingest URLs/docs and synthesize 6–8+ min dual-host or video overviews with span citations.'
+                  : mode === 'pomelli'
+                    ? 'Extract Business DNA from any website and design on-brand posts & campaign videos.'
+                    : 'Generate a multi-scene storyboard from a short topic via Gemini or Groq.'}
             </p>
           </div>
         </div>
 
-        <div className="inline-flex rounded-xl bg-gray-100 p-1 border border-gray-200">
+        <div className="inline-flex flex-wrap rounded-xl bg-gray-100 p-1 border border-gray-200 gap-0.5">
           <button
             type="button"
             data-testid="mode-tab-script"
@@ -249,7 +282,31 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
                 : 'text-gray-600 hover:text-black'
             }`}
           >
-            Direct Script (No Key)
+            Direct Script
+          </button>
+          <button
+            type="button"
+            data-testid="mode-tab-notebook"
+            onClick={() => setMode('notebook')}
+            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors ${
+              mode === 'notebook'
+                ? 'bg-white text-indigo-700 shadow-sm'
+                : 'text-gray-600 hover:text-black'
+            }`}
+          >
+            NotebookLM Studio
+          </button>
+          <button
+            type="button"
+            data-testid="mode-tab-pomelli"
+            onClick={() => setMode('pomelli')}
+            className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors ${
+              mode === 'pomelli'
+                ? 'bg-white text-emerald-700 shadow-sm'
+                : 'text-gray-600 hover:text-black'
+            }`}
+          >
+            Pomelli Brand Studio
           </button>
           <button
             type="button"
@@ -266,7 +323,16 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
         </div>
       </div>
 
-      {mode === 'script' ? (
+      {mode === 'notebook' ? (
+        <NotebookStudioTab
+          disabled={disabled}
+          plannerConfigured={plannerConfigured}
+          onSubmitAI={onSubmitAI}
+          onSubmitManual={onSubmitManual}
+        />
+      ) : mode === 'pomelli' ? (
+        <PomelliStudioTab disabled={disabled} onSubmitManual={onSubmitManual} />
+      ) : mode === 'script' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
             {SAMPLE_SCRIPTS.map((sample) => (
