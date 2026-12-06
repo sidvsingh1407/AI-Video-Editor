@@ -103,8 +103,6 @@ export class AudioMixingEngine {
   public analyser: AnalyserNode | null = null;
   public frequencyData: Uint8Array | null = null;
 
-  constructor() {}
-
   init(mediaElement?: HTMLMediaElement) {
     if (this.isInitialized) return;
     this.audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
