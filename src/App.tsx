@@ -274,25 +274,29 @@ export default function App() {
 
     ctx.save();
 
-    // Instead of CPU-bound pixel manipulation, we use hardware-accelerated
-    // canvas compositing and filters to simulate the inpainting effect.
+    try {
+      // Instead of CPU-bound pixel manipulation, we use hardware-accelerated
+      // canvas compositing and filters to simulate the inpainting effect.
 
-    // 1. Create a blurred backdrop (simulating inpainting)
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
+      // 1. Create a blurred backdrop (simulating inpainting)
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
 
-    ctx.filter = `blur(${Math.max(4, Math.round(w * 0.05))}px) brightness(1.1)`;
-    // Draw an enlarged version of the surrounding area to fill the space
-    const pad = 10;
-    ctx.drawImage(canvas,
-      Math.max(0, x - pad), Math.max(0, y - pad), w + pad*2, h + pad*2,
-      x - pad, y - pad, w + pad*2, h + pad*2
-    );
+      ctx.filter = `blur(${Math.max(4, Math.round(w * 0.05))}px) brightness(1.1)`;
+      // Draw an enlarged version of the surrounding area to fill the space
+      const pad = 10;
+      ctx.drawImage(canvas,
+        Math.max(0, x - pad), Math.max(0, y - pad), w + pad*2, h + pad*2,
+        x - pad, y - pad, w + pad*2, h + pad*2
+      );
 
-    // 2. Add noise layer (hardware accelerated via pattern/fill)
-    // Avoid flashing by generating noise once or using static fill, but we omit the flashing rect.
-    // Instead we rely on the blurred/brightness backdrop.
+      // 2. Add noise layer (hardware accelerated via pattern/fill)
+      // Avoid flashing by generating noise once or using static fill, but we omit the flashing rect.
+      // Instead we rely on the blurred/brightness backdrop.
+    } catch (e) {
+      console.warn("Inpainting failed, possibly due to cross-origin data:", e);
+    }
 
     ctx.restore();
   };
@@ -385,7 +389,9 @@ export default function App() {
              }
              ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
           }
-        } catch (e) {}
+        } catch (e) {
+          console.error("Video rendering error:", e);
+        }
       }
 
       // Node 1: Cleanup Bus (Inpainting)
