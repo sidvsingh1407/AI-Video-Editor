@@ -1,102 +1,36 @@
-# NovaCut AI: Smart Video Editor
+# NovaCut AI — Prompt-to-Scene Studio
 
-NovaCut AI is a production-grade, AI-powered video automation platform designed to transform natural language instructions into high-fidelity video edits. Built with a custom real-time synthesis engine, NovaCut enables professional-level workflows such as smart cropping, watermark inpainting, logo branding, and generative talking avatar synthesis.
+NovaCut AI is a browser-first, prompt-to-scene AI video generator built with React 19, TypeScript, Express, Web Workers (`kokoro-js` + `Transformers.js`), `Tone.js`, `Rough.js`, and deterministic **WebCodecs (`Mediabunny`)** export.
 
-## 🚀 Core Features
+## Canonical v1 Architecture
 
-### 1. **NovaEngine: Real-Time Synthesis**
-Unlike traditional "preview-only" editors, NovaCut uses a **Canvas-Based Synthesis Engine**. Edits are physically baked into the video frames in real-time, allowing for destructive editing directly in the browser.
-- **MediaRecorder Export**: Exports real video files (.webm/.mp4) containing all AI-generated modifications.
-- **Frame-Level Control**: Precise frame-skipping for silence removal and "WARP" speed adjustments.
+1. **Dual-Mode Storyboard Studio (`src/components/PromptPanel.tsx`, `src/components/StoryboardEditor.tsx`, `server/aiPlanner.ts`)**:
+   - **Direct Script Mode (0 API keys required)**: Paste a script or build scene-by-scene manually (`src/engine/scriptParser.ts`), then choose voice (`kokoro-js`), background style/stock media, and music mood (`BL-01`..`BL-06` / `ET-01`..`ET-08`) per scene.
+   - **Optional AI Topic Planner (`POST /api/plan`)**: Keeps `GEMINI_API_KEY`, `GROQ_API_KEY`, and `COVERR_API_KEY` strictly on the server (never bundled into Vite client code), isolates user input inside a JSON envelope, and validates every plan against `StoryboardPlanSchema` (`Zod`).
+   - **SSRF-Safe Stock Media Proxy (`GET /api/media/search`, `GET /api/media/proxy`)**: Queries Coverr, NASA, Wikimedia Commons, and Openverse and streams assets through an HTTPS host-allowlisted proxy (`server/mediaProxy.ts`) so Canvas stays untainted.
+2. **In-Browser Audio, Voice & Caption Sync (`src/workers/`, `src/lib/audioEngine.ts`, `src/engine/timelineBuilder.ts`)**:
+   - `kokoro-js` Web Worker synthesizes per-scene voiceover PCM (with optional zero-download Captions + Score mode).
+   - `Transformers.js` Whisper Web Worker computes word-level timestamps (with deterministic proportional fallback).
+   - Audio-first duration reconciliation locks scene boundaries to actual TTS durations, and `Tone.Offline` + `OfflineAudioContext` renders 48kHz stereo master mixes (streaming in memory-safe `20s` chunks for **15–25 minute** timelines) with speech ducking, DJ remix FX, and an audio-envelope curve.
+3. **5-Year Visual, Animation & Long-Form Engine (`src/engine/sceneRenderer.ts`, `src/engine/stickRig.ts`, `src/engine/motionFx.ts`, `src/engine/exporter.ts`)**:
+   - **10 Visual Modes**: `rough_sketch`, `stick_character` (6 poses), `animated_video` (with local GIF/video upload), `dj_visualizer`, `kinetic_type`, `data_chart`, `code_terminal`, `quote_card`, `stock_broll`, `split_diagram`.
+   - **Motion & Color Engine**: 5 camera motions, 6 ambient FX (including audio-reactive `waveform_bars` and connected `starfield_particles`), 7 PAD color themes, 6 transitions (`cut`, `fade`, `slide`, `zoom`, `wipe`, `glitch`), `16:9` Wide & `9:16` Reel safe-zone captions.
+   - Steps frames deterministically at `15`, `24`, or `30` FPS via WebCodecs (`Mediabunny`) into a playable `.mp4` (or `.webm` fallback, plus optional `StreamTarget` direct-to-disk streaming for 15–25 minute exports).
 
-### 2. **Precision AI Inpainting & Branding**
-Target and remove unwanted elements with surgical precision.
-- **Smart Inpaint**: Manually select any region on the video player to apply AI-driven inpainting.
-- **Branding Bypass**: Replace selected watermarks or regions with your own high-resolution Logo branding.
+## Getting Started
 
-### 3. **Generative Avatar Synthesis (SadTalker Style)**
-Turn static headshots into dynamic talking avatars for narration.
-- **Analytical Mode**: Optimized for educational content with subtle, stable head movements and accurate lip-syncing.
-- **Dynamic Mode**: More expressive animations for engaging social media content.
-- **LIP_SYNC_ACTIVE**: Real-time visual pulses synchronized with audio frequency analysis.
-
-### 4. **AI Copilot**
-Interact with your video using natural language.
-- "Remove the boring silence at the beginning."
-- "Speed up the tutorial part by 2x."
-- "Blur out the sensitive information in the corner."
-- "Crop into the main subject."
-
-## 🛠️ Tech Stack
-
-- **Frontend**: React 18, TypeScript, Tailwind CSS, Lucide React.
-- **Animation**: Motion (motion/react).
-- **Video Engine**: HTML5 Canvas + MediaRecorder API.
-- **Backend**: Vercel Serverless Functions (Synthesis Job Management & Logs).
-- **AI Logic**: Intelligent instruction parsing and timeline mapping.
-
-## 🏗️ Getting Started
-
-### Installation
-```bash
-npm install
-```
-
-### Local Development (Vercel CLI)
-We use the Vercel CLI to run both the Vite frontend and serverless API functions simultaneously. Ensure you have the Vercel CLI installed globally:
-```bash
-npm install -g vercel
-```
-Then start the development server:
-```bash
-npm run dev
-```
-The server will start, handling both frontend routing and `/api/*` serverless requests.
-
-### Deployment to Vercel
-This project is configured to deploy directly to Vercel.
-1. Push your code to a GitHub repository.
-2. In the Vercel Dashboard, select **Add New > Project**.
-3. Import your GitHub repository.
-4. Vercel will automatically detect the Vite framework and handle the build settings.
-5. Ensure your environment variables (like `GEMINI_API_KEY`) are set in the project settings.
-6. Click **Deploy**.
-
-### Future Database Integration (Placeholder)
-Currently, the serverless API routes mock the job state. Since Vercel Serverless Functions are stateless, a persistent data store is required for production.
-
-**Setup Instructions (Future):**
-1. Provision a database (e.g., Upstash Redis, Vercel Postgres).
-2. Add the connection strings to your `.env` (for local) and Vercel Environment Variables:
-```env
-# Example for Upstash Redis
-KV_REST_API_URL="your-upstash-url"
-KV_REST_API_TOKEN="your-upstash-token"
-```
-3. Update `api/render.ts` and `api/render/[jobId].ts` to replace the mocked state with database queries.
-
-## 🚀 Deployment
-
-NovaCut AI requires a persistent Node.js environment to maintain the backend job processing and in-memory synthesis logs. Traditional static hosts (like Vercel or Netlify) are not recommended due to serverless constraints.
-
-We recommend deploying to **Render** using the provided Blueprint configuration.
-
-### Deploying to Render
-1. Push your code to a GitHub/GitLab repository.
-2. Sign up or log in to [Render](https://render.com/).
-3. Go to the Render Dashboard and click **New+** > **Blueprint**.
-4. Connect your repository. Render will automatically detect the `render.yaml` file.
-5. In the Render Dashboard, go to your new Web Service's **Environment** tab.
-6. Set the required Environment Variables:
-   - `GEMINI_API_KEY`: Your Google Gemini API Key.
-   - `APP_URL`: The URL provided by Render for your application (e.g., `https://novacut-ai.onrender.com`).
-7. Save changes. Render will build and deploy your application.
-
-## 📋 Engine Diagnostics
-NovaCut includes a built-in diagnostic overlay for developers and power users:
-- **`[ENGINE] ACTIVE_EDITS`**: Real-time count of active synthesis layers.
-- **`[STATE] SYNTH_SYNC_MODE`**: Confirms frame-accurate synchronization.
-- **`SADTALKER_ANALYTICAL_LOCK`**: Indicates facial stability mode is active.
-
-## ⚖️ License
-SPDX-License-Identifier: Apache-2.0
+1. Copy `.env.example` to `.env` and set `GEMINI_API_KEY` (plus optional `GROQ_API_KEY`, `COVERR_API_KEY`):
+   ```bash
+   cp .env.example .env
+   ```
+2. Install dependencies & run checks:
+   ```bash
+   npm install
+   npm run lint
+   npm test
+   npm run build
+   ```
+3. Start development server (`http://localhost:3000`):
+   ```bash
+   npm run dev
+   ```
