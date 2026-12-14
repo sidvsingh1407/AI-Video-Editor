@@ -17,7 +17,16 @@ import type {
   TimelineBundle,
 } from '../types';
 import { preloadVrmAsset } from './animeVrmRenderer';
-import { alignWordsProportionally, normalizeWhisperChunks } from './captionAligner';
+import {
+  alignWordsProportionally,
+  normalizeWhisperChunks,
+  validateCaptionWordsAgainstMaster,
+} from './captionAligner';
+import {
+  mapScenesToMasterNarration,
+  stitchContinuousNarration,
+  type MasterNarrationResult,
+} from './narrationMaster';
 
 export class AssetRegistry {
   private blobUrls = new Set<string>();
@@ -472,30 +481,57 @@ export async function synthesizeTimelineBundle(
 
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 
-    // 2. Audio-First Duration Reconciliation
+    // 2. Continuous Master Narration Stitching + Audio-First Duration Reconciliation
     onProgress({
       stage: 'AUDIO_CAPTION_SYNC',
       percent: 62,
-      message: 'Aligning captions and reconciling scene timings...',
+      message: 'Stitching continuous master narration and aligning captions...',
     });
 
-    const ranges = reconcileSceneDurations(
-      plan.scenes,
-      ttsBuffers.map((b) => (b ? b.duration : null))
-    );
+    let masterNarration: MasterNarrationResult | null = null;
+    let masterNarrationBuffer: AudioBuffer | undefined;
 
+    if (enableVoice && ttsBuffers.some((b) => b && b.duration > 0)) {
+      const sampleRate = ttsBuffers[0]?.sampleRate || 24000;
+      masterNarration = stitchContinuousNarration(
+        plan.scenes.map((scene, i) => ({
+          sceneId: scene.id,
+          text: scene.narration,
+          samples: ttsBuffers[i] ? ttsBuffers[i]!.getChannelData(0) : new Float32Array(0),
+          sampleRate: ttsBuffers[i]?.sampleRate || sampleRate,
+        })),
+        sampleRate,
+        0.14
+      );
+      masterNarrationBuffer = pcmToAudioBuffer(masterNarration.samples, masterNarration.sampleRate);
+    }
+
+    const ranges = masterNarration
+      ? mapScenesToMasterNarration(plan.scenes, masterNarration.segments, 1.5)
+      : reconcileSceneDurations(
+          plan.scenes,
+          ttsBuffers.map((b) => (b ? b.duration : null))
+        );
+
+    let usedWhisper = false;
     const synthesizedScenes: SynthesizedScene[] = [];
     for (let i = 0; i < plan.scenes.length; i++) {
       const scene = plan.scenes[i];
       const range = ranges[i];
+      const seg = masterNarration?.segments[i];
       const ttsAudioBuffer = ttsBuffers[i] || undefined;
       const stock = stockResults[i];
-      const captionSpan = ttsAudioBuffer ? ttsAudioBuffer.duration : Math.max(1, range.actualDurationSec - 0.35);
+      const captionStartSec = seg ? seg.startSec : range.startSec;
+      const captionSpan = seg
+        ? Math.max(0.3, seg.durationSec)
+        : ttsAudioBuffer
+          ? ttsAudioBuffer.duration
+          : Math.max(1, range.actualDurationSec - 0.35);
 
       let captions = alignWordsProportionally(
         scene.id,
         scene.narration,
-        range.startSec,
+        captionStartSec,
         captionSpan
       );
 
@@ -507,15 +543,24 @@ export async function synthesizeTimelineBundle(
         });
         const chunks = await runWhisperAlign(ttsAudioBuffer, signal);
         if (chunks && chunks.length > 0) {
+          usedWhisper = true;
           captions = normalizeWhisperChunks(
             scene.id,
             scene.narration,
-            range.startSec,
-            ttsAudioBuffer.duration,
+            captionStartSec,
+            captionSpan,
             chunks
           );
         }
       }
+
+      captions = {
+        ...captions,
+        words: validateCaptionWordsAgainstMaster(
+          captions.words,
+          masterNarration ? masterNarration.totalDurationSec : range.endSec
+        ),
+      };
 
       synthesizedScenes.push({
         ...scene,
@@ -552,7 +597,8 @@ export async function synthesizeTimelineBundle(
         audioEvents,
         synthesizedScenes,
         options.enableMusic,
-        options.djRemix
+        options.djRemix,
+        masterNarrationBuffer
       );
 
     let masterAudioBuffer: AudioBuffer | undefined;
@@ -562,14 +608,15 @@ export async function synthesizeTimelineBundle(
       onProgress({
         stage: 'AUDIO_CAPTION_SYNC',
         percent: 88,
-        message: 'Rendering 48kHz Tone.js soundtrack & voiceover mixdown...',
+        message: 'Rendering 48kHz Tone.js soundtrack & continuous voiceover mixdown...',
       });
       masterAudioBuffer = await renderMasterAudioMix(
         totalDurationSec,
         audioEvents,
         synthesizedScenes,
         options.enableMusic,
-        options.djRemix
+        options.djRemix,
+        masterNarrationBuffer
       );
       audioEnvelope = computeAudioEnvelope(masterAudioBuffer, envelopeSampleRateHz);
     } else {
@@ -604,6 +651,11 @@ export async function synthesizeTimelineBundle(
           ? Number(Math.max(totalDurationSec, masterAudioBuffer.duration).toFixed(3))
           : totalDurationSec,
         masterAudioBuffer,
+        masterNarrationBuffer,
+        masterCaptions: synthesizedScenes
+          .map((s) => s.captions)
+          .filter((c): c is NonNullable<typeof c> => Boolean(c)),
+        alignmentSource: usedWhisper ? 'whisper' : 'proportional_fallback',
         sampleRate: MASTER_SAMPLE_RATE,
         renderAudioChunk,
         audioEvents,

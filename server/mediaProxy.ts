@@ -3,6 +3,8 @@ import type { StockAsset } from '../src/types';
 export const ALLOWED_MEDIA_HOSTS = new Set<string>([
   'api.coverr.co',
   'cdn.coverr.co',
+  'api.muapi.ai',
+  'cdn.muapi.ai',
   'storage.googleapis.com',
   'images-api.nasa.gov',
   'images-assets.nasa.gov',

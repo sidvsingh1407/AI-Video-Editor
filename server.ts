@@ -7,6 +7,8 @@ import { fetchAllowlistedMedia, searchStockMedia } from './server/mediaProxy';
 import { extractBusinessDnaFromUrl } from './server/brandExtractor';
 import { extractSourceFromUrl, extractTextFromPdfBuffer } from './server/sourceExtractor';
 import { generateStudioBackdropImage } from './server/imageGenerator';
+import { UgcJobManager, UgcServiceError } from './server/ugcService';
+import { UGC_MODEL_REGISTRY } from './src/schemas/ugc';
 
 function createSimpleRateLimiter(maxRequests: number, windowMs: number) {
   const hits = new Map<string, { count: number; resetAt: number }>();
@@ -194,11 +196,108 @@ async function startServer() {
     }
   );
 
+  const ugcManager = new UgcJobManager({
+    apiKey: process.env.MUAPI_API_KEY || process.env.UGC_API_KEY,
+    webhookUrl: process.env.WEBHOOK_URL,
+    webhookSecret: process.env.MUAPI_WEBHOOK_SECRET,
+  });
+
+  app.get('/api/ugc/models', (_req, res) => {
+    res.json({
+      configured: Boolean((process.env.MUAPI_API_KEY || process.env.UGC_API_KEY || '').trim()),
+      models: Object.values(UGC_MODEL_REGISTRY),
+    });
+  });
+
+  app.post(
+    '/api/ugc/upload',
+    mediaRateLimiter,
+    express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '10mb' }),
+    async (req, res) => {
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const fileName = String(req.headers['x-file-name'] || 'reference.png').slice(0, 120);
+        const mimeType = String(req.headers['content-type'] || 'image/png').split(';')[0].trim();
+        const uploaded = await ugcManager.uploadReferenceImage(buf, fileName, mimeType);
+        res.json(uploaded);
+      } catch (err) {
+        if (err instanceof UgcServiceError) {
+          res.status(err.statusCode).json({ code: err.code, error: err.message });
+          return;
+        }
+        res.status(500).json({ error: 'UGC image upload failed' });
+      }
+    }
+  );
+
+  app.post('/api/ugc/generate', planRateLimiter, async (req, res) => {
+    try {
+      const job = await ugcManager.submitJob(req.body);
+      res.status(201).json({ job });
+    } catch (err) {
+      if (err instanceof UgcServiceError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'UGC generation failed' });
+    }
+  });
+
+  app.get('/api/ugc/jobs', (_req, res) => {
+    res.json({ jobs: ugcManager.listJobs() });
+  });
+
+  app.get('/api/ugc/jobs/:id', mediaRateLimiter, async (req, res) => {
+    try {
+      const job = await ugcManager.pollJob(req.params.id);
+      res.json({ job });
+    } catch (err) {
+      if (err instanceof UgcServiceError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to inspect UGC job' });
+    }
+  });
+
+  app.post('/api/ugc/jobs/:id/cancel', (req, res) => {
+    try {
+      const job = ugcManager.cancelJob(req.params.id);
+      res.json({ job });
+    } catch (err) {
+      if (err instanceof UgcServiceError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to cancel UGC job' });
+    }
+  });
+
+  app.post('/api/ugc/webhook/muapi', (req, res) => {
+    try {
+      const rawBody = JSON.stringify(req.body || {});
+      const sig = req.header('x-muapi-signature') || req.header('x-webhook-signature');
+      if (!ugcManager.verifyWebhookSignature(rawBody, sig)) {
+        res.status(401).json({ error: 'Invalid webhook signature' });
+        return;
+      }
+      const outcome = ugcManager.processWebhook(req.body || {});
+      res.json({ ok: true, duplicate: outcome.duplicate, job: outcome.job });
+    } catch (err) {
+      if (err instanceof UgcServiceError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Webhook processing error' });
+    }
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
       engine: 'novacut-v1-webcodecs',
       plannerConfigured: Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY),
+      ugcConfigured: Boolean((process.env.MUAPI_API_KEY || process.env.UGC_API_KEY || '').trim()),
     });
   });
 

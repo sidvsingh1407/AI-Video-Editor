@@ -992,12 +992,16 @@ function drawAnimatedVectorScene(
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   scene: SynthesizedScene,
+  timeline: TimelineBundle,
   width: number,
   height: number,
   timeSec: number,
   palette: ThemePalette
 ) {
-  const words = scene.captions?.words || [];
+  const masterActive = timeline.masterCaptions?.find(
+    (seg) => timeSec >= seg.startSec && timeSec <= seg.endSec
+  );
+  const words = masterActive?.words?.length ? masterActive.words : scene.captions?.words || [];
   if (words.length === 0) return;
 
   let activeIdx = words.findIndex((w) => timeSec >= w.startSec && timeSec <= w.endSec);
@@ -1286,7 +1290,7 @@ export function renderTimelineFrame(
   ctx.restore();
 
   // Captions always rendered crisp on top
-  drawCaptions(ctx, scene, width, height, timeSec, palette);
+  drawCaptions(ctx, scene, timeline, width, height, timeSec, palette);
 
   // NotebookLM Speaker/Citation HUD & Pomelli Brand Badge
   drawStudioHud(ctx, width, height, scene, timeline, palette, progress, audioEnergy);

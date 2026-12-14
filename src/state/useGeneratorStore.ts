@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PlanRequest, ScenePlan, StoryboardPlan } from '../schemas/storyboard';
+import type { BusinessDna, PlanRequest, ScenePlan, StoryboardPlan } from '../schemas/storyboard';
 import { createBlankScene } from '../engine/scriptParser';
 import { generateStoryboardPlan } from '../services/aiService';
 import { AssetRegistry, synthesizeTimelineBundle } from '../engine/timelineBuilder';
@@ -183,6 +183,94 @@ export function useGeneratorStore() {
           ...prev.plan,
           scenes: [...prev.plan.scenes, nextScene],
         },
+      };
+    });
+  }, []);
+
+  const duplicateScene = useCallback((sceneId: string) => {
+    setState((prev) => {
+      if (!prev.plan || prev.plan.scenes.length >= 120) return prev;
+      const idx = prev.plan.scenes.findIndex((s) => s.id === sceneId);
+      if (idx < 0) return prev;
+      const src = prev.plan.scenes[idx];
+      const copy = {
+        ...src,
+        id: `${src.id}-copy-${Date.now().toString(36).slice(-4)}`,
+      };
+      const next = [
+        ...prev.plan.scenes.slice(0, idx + 1),
+        copy,
+        ...prev.plan.scenes.slice(idx + 1),
+      ].map((s, i) => ({ ...s, index: i }));
+      return {
+        ...prev,
+        plan: { ...prev.plan, scenes: next },
+      };
+    });
+  }, []);
+
+  const reorderScenes = useCallback((fromIndex: number, toIndex: number) => {
+    setState((prev) => {
+      if (!prev.plan) return prev;
+      const list = [...prev.plan.scenes];
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= list.length ||
+        toIndex >= list.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const [moved] = list.splice(fromIndex, 1);
+      list.splice(toIndex, 0, moved);
+      return {
+        ...prev,
+        plan: {
+          ...prev.plan,
+          scenes: list.map((s, i) => ({ ...s, index: i })),
+        },
+      };
+    });
+  }, []);
+
+  const splitScene = useCallback((sceneId: string) => {
+    setState((prev) => {
+      if (!prev.plan || prev.plan.scenes.length >= 120) return prev;
+      const idx = prev.plan.scenes.findIndex((s) => s.id === sceneId);
+      if (idx < 0) return prev;
+      const src = prev.plan.scenes[idx];
+      const halfDur = Math.max(1.5, Number((src.minDurationSec / 2).toFixed(1)));
+      const words = src.narration.trim().split(/\s+/);
+      const mid = Math.max(1, Math.floor(words.length / 2));
+      const firstNarration = words.slice(0, mid).join(' ') || src.narration;
+      const secondNarration = words.slice(mid).join(' ') || src.narration;
+      const first = { ...src, minDurationSec: halfDur, narration: firstNarration };
+      const second = {
+        ...src,
+        id: `${src.id}-split-${Date.now().toString(36).slice(-4)}`,
+        minDurationSec: halfDur,
+        narration: secondNarration,
+      };
+      const next = [
+        ...prev.plan.scenes.slice(0, idx),
+        first,
+        second,
+        ...prev.plan.scenes.slice(idx + 1),
+      ].map((s, i) => ({ ...s, index: i }));
+      return {
+        ...prev,
+        plan: { ...prev.plan, scenes: next },
+      };
+    });
+  }, []);
+
+  const setBrandDna = useCallback((brandDna: BusinessDna) => {
+    setState((prev) => {
+      if (!prev.plan) return prev;
+      return {
+        ...prev,
+        plan: { ...prev.plan, brandDna },
       };
     });
   }, []);
@@ -488,6 +576,10 @@ export function useGeneratorStore() {
     loadManualPlan,
     addScene,
     removeScene,
+    duplicateScene,
+    reorderScenes,
+    splitScene,
+    setBrandDna,
     updateScene,
     setSceneClip,
     clearSceneClip,
