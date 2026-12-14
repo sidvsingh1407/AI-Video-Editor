@@ -25,6 +25,7 @@ import { ExportModal } from './components/ExportModal';
 import { MediaLibraryPanel } from './components/MediaLibraryPanel';
 import { MultiTrackTimeline } from './components/MultiTrackTimeline';
 import { PreviewPlayer } from './components/PreviewPlayer';
+import { UgcStudioPanel } from './components/UgcStudioPanel';
 import {
   ProjectDashboard,
   loadSavedProjects,
@@ -42,7 +43,7 @@ import {
 import { StoryboardPlanSchema, VISUAL_MODE_LABELS, type StoryboardPlan } from './schemas/storyboard';
 import { useGeneratorStore } from './state/useGeneratorStore';
 
-type StudioArea = 'projects' | 'studio' | 'brand' | 'media';
+type StudioArea = 'projects' | 'studio' | 'ugc' | 'brand' | 'media';
 type EditorView = 'storyboard' | 'scene' | 'timeline' | 'canvas' | 'preview' | 'brand';
 
 export default function App() {
@@ -198,6 +199,7 @@ export default function App() {
               [
                 { id: 'projects', label: 'Projects', icon: FolderKanban },
                 { id: 'studio', label: 'Production Studio', icon: Film },
+                { id: 'ugc', label: 'UGC Studio', icon: Sparkles },
                 { id: 'brand', label: 'Brand Studio', icon: Palette },
                 { id: 'media', label: 'Media Library', icon: Layers },
               ] as const
@@ -282,6 +284,49 @@ export default function App() {
               const next = projects.filter((p) => p.id !== id);
               setProjects(next);
               saveProjectsList(next);
+            }}
+          />
+        </main>
+      )}
+
+      {/* Area E: UGC Studio (Open-AI-UGC Integration) */}
+      {area === 'ugc' && (
+        <main className="flex-1">
+          <UgcStudioPanel
+            projectId={activeProjectId || 'default'}
+            onImportClipToTimeline={(clip) => {
+              const newScene = {
+                id: `ugc-scene-${Date.now().toString(36)}`,
+                index: state.plan ? state.plan.scenes.length : 0,
+                minDurationSec: Math.max(1.5, Math.min(120, clip.durationSec)),
+                narration: clip.keepOriginalAudio
+                  ? 'AI UGC clip audio active.'
+                  : clip.title,
+                visualMode: 'stock_broll' as const,
+                visualQuery: clip.title.slice(0, 120),
+                visualElements: [clip.title.slice(0, 60)],
+                transitionIn: 'cut' as const,
+                moodPhase: 'hook' as const,
+                selectedStockUrl: clip.proxyVideoUrl,
+                selectedStockKind: 'video' as const,
+                selectedStockTitle: clip.title.slice(0, 120),
+              };
+              const nextPlan: StoryboardPlan = state.plan
+                ? {
+                    ...state.plan,
+                    scenes: [...state.plan.scenes, newScene],
+                  }
+                : {
+                    version: '1.0',
+                    title: clip.title.slice(0, 100),
+                    aspectRatio: clip.aspectRatio,
+                    targetDurationSec: Math.max(5, clip.durationSec),
+                    scenes: [newScene],
+                    audioArc: [{ phase: 'hook', baseLoop: 'BL-02', eventTrigger: 'ET-01' }],
+                    assumptions: ['Imported from UGC Studio'],
+                    brandDna: brandConfig.dna,
+                  };
+              handleOpenPlanInStudio(nextPlan, activeProjectId || undefined);
             }}
           />
         </main>
