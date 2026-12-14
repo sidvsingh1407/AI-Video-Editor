@@ -104,3 +104,27 @@ export function normalizeWhisperChunks(
     words: valid,
   };
 }
+
+/**
+ * Validates and clamps a list of caption words against the authoritative
+ * master narration duration so no word is negative, out-of-order, or clipped
+ * past the end of the master track.
+ */
+export function validateCaptionWordsAgainstMaster(
+  words: CaptionWord[],
+  masterDurationSec: number
+): CaptionWord[] {
+  const maxDur = Math.max(0.1, Number(masterDurationSec.toFixed(3)));
+  const cleaned: CaptionWord[] = [];
+  let prevEnd = 0;
+
+  for (const w of words) {
+    const text = w.text.trim();
+    if (!text) continue;
+    const startSec = Number(Math.max(prevEnd, Math.min(w.startSec, maxDur - 0.04)).toFixed(3));
+    const endSec = Number(Math.max(startSec + 0.04, Math.min(w.endSec, maxDur)).toFixed(3));
+    cleaned.push({ text, startSec, endSec });
+    prevEnd = endSec;
+  }
+  return cleaned;
+}

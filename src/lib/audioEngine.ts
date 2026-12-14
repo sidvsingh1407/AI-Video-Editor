@@ -82,7 +82,8 @@ export async function renderMasterAudioWindow(
   cues: ScheduledAudioCue[],
   scenes: SynthesizedScene[],
   enableMusic = true,
-  djRemix?: DjRemixConfig
+  djRemix?: DjRemixConfig,
+  masterNarrationBuffer?: AudioBuffer
 ): Promise<AudioBuffer> {
   const safeStart = Math.max(0, windowStartSec);
   const safeDuration = Math.max(0.25, windowDurationSec);
@@ -258,17 +259,28 @@ export async function renderMasterAudioWindow(
     const duckGain = offline.createGain();
     duckGain.gain.setValueAtTime(0.85, 0);
 
-    for (const scene of scenes) {
-      if (!scene.ttsAudioBuffer) continue;
-      const speechAbsStart = Math.max(0, scene.startSec - 0.1);
-      const speechAbsEnd = scene.startSec + scene.ttsAudioBuffer.duration + 0.15;
-      if (speechAbsEnd <= safeStart || speechAbsStart >= windowEnd) continue;
+    if (masterNarrationBuffer && masterNarrationBuffer.duration > 0) {
+      const speechAbsStart = 0;
+      const speechAbsEnd = masterNarrationBuffer.duration + 0.15;
+      if (speechAbsEnd > safeStart && speechAbsStart < windowEnd) {
+        duckGain.gain.setTargetAtTime(0.24, Math.max(0, speechAbsStart - safeStart), 0.06);
+        if (speechAbsEnd <= windowEnd) {
+          duckGain.gain.setTargetAtTime(0.85, Math.min(safeDuration, speechAbsEnd - safeStart), 0.14);
+        }
+      }
+    } else {
+      for (const scene of scenes) {
+        if (!scene.ttsAudioBuffer) continue;
+        const speechAbsStart = Math.max(0, scene.startSec - 0.1);
+        const speechAbsEnd = scene.startSec + scene.ttsAudioBuffer.duration + 0.15;
+        if (speechAbsEnd <= safeStart || speechAbsStart >= windowEnd) continue;
 
-      const localDuckStart = Math.max(0, speechAbsStart - safeStart);
-      const localDuckEnd = Math.min(safeDuration, speechAbsEnd - safeStart);
-      duckGain.gain.setTargetAtTime(0.22, localDuckStart, 0.06);
-      if (speechAbsEnd <= windowEnd) {
-        duckGain.gain.setTargetAtTime(0.85, localDuckEnd, 0.12);
+        const localDuckStart = Math.max(0, speechAbsStart - safeStart);
+        const localDuckEnd = Math.min(safeDuration, speechAbsEnd - safeStart);
+        duckGain.gain.setTargetAtTime(0.22, localDuckStart, 0.06);
+        if (speechAbsEnd <= windowEnd) {
+          duckGain.gain.setTargetAtTime(0.85, localDuckEnd, 0.12);
+        }
       }
     }
 
@@ -277,28 +289,47 @@ export async function renderMasterAudioWindow(
     musicSource.start(0);
   }
 
-  for (const scene of scenes) {
-    if (!scene.ttsAudioBuffer) continue;
-    const voiceAbsStart = scene.startSec;
-    const voiceAbsEnd = scene.startSec + scene.ttsAudioBuffer.duration;
-    if (voiceAbsEnd <= safeStart || voiceAbsStart >= windowEnd) continue;
-
-    const clipStartAbs = Math.max(safeStart, voiceAbsStart);
-    const clipEndAbs = Math.min(windowEnd, voiceAbsEnd);
+  if (masterNarrationBuffer && masterNarrationBuffer.duration > 0) {
+    const clipStartAbs = Math.max(safeStart, 0);
+    const clipEndAbs = Math.min(windowEnd, masterNarrationBuffer.duration);
     const dur = clipEndAbs - clipStartAbs;
-    if (dur <= 0.01) continue;
+    if (dur > 0.01) {
+      const voiceSource = offline.createBufferSource();
+      voiceSource.buffer = masterNarrationBuffer;
+      const voiceGain = offline.createGain();
+      voiceGain.gain.setValueAtTime(1.0, Math.max(0, clipStartAbs - safeStart));
+      voiceSource.connect(voiceGain);
+      voiceGain.connect(offline.destination);
+      voiceSource.start(
+        Math.max(0, clipStartAbs - safeStart),
+        Math.max(0, clipStartAbs),
+        dur
+      );
+    }
+  } else {
+    for (const scene of scenes) {
+      if (!scene.ttsAudioBuffer) continue;
+      const voiceAbsStart = scene.startSec;
+      const voiceAbsEnd = scene.startSec + scene.ttsAudioBuffer.duration;
+      if (voiceAbsEnd <= safeStart || voiceAbsStart >= windowEnd) continue;
 
-    const voiceSource = offline.createBufferSource();
-    voiceSource.buffer = scene.ttsAudioBuffer;
-    const voiceGain = offline.createGain();
-    voiceGain.gain.setValueAtTime(1.0, Math.max(0, clipStartAbs - safeStart));
-    voiceSource.connect(voiceGain);
-    voiceGain.connect(offline.destination);
-    voiceSource.start(
-      Math.max(0, clipStartAbs - safeStart),
-      Math.max(0, clipStartAbs - voiceAbsStart),
-      dur
-    );
+      const clipStartAbs = Math.max(safeStart, voiceAbsStart);
+      const clipEndAbs = Math.min(windowEnd, voiceAbsEnd);
+      const dur = clipEndAbs - clipStartAbs;
+      if (dur <= 0.01) continue;
+
+      const voiceSource = offline.createBufferSource();
+      voiceSource.buffer = scene.ttsAudioBuffer;
+      const voiceGain = offline.createGain();
+      voiceGain.gain.setValueAtTime(1.0, Math.max(0, clipStartAbs - safeStart));
+      voiceSource.connect(voiceGain);
+      voiceGain.connect(offline.destination);
+      voiceSource.start(
+        Math.max(0, clipStartAbs - safeStart),
+        Math.max(0, clipStartAbs - voiceAbsStart),
+        dur
+      );
+    }
   }
 
   return offline.startRendering();
@@ -306,14 +337,16 @@ export async function renderMasterAudioWindow(
 
 /**
  * Synthesizes procedural Tone.js music/SFX stems and mixes them with
- * per-scene TTS AudioBuffers into one deterministic 48kHz stereo AudioBuffer.
+ * continuous master narration (or per-scene TTS AudioBuffers) into one
+ * deterministic 48kHz stereo AudioBuffer.
  */
 export async function renderMasterAudioMix(
   totalDurationSec: number,
   cues: ScheduledAudioCue[],
   scenes: SynthesizedScene[],
   enableMusic = true,
-  djRemix?: DjRemixConfig
+  djRemix?: DjRemixConfig,
+  masterNarrationBuffer?: AudioBuffer
 ): Promise<AudioBuffer> {
   return renderMasterAudioWindow(
     0,
@@ -321,7 +354,8 @@ export async function renderMasterAudioMix(
     cues,
     scenes,
     enableMusic,
-    djRemix
+    djRemix,
+    masterNarrationBuffer
   );
 }
 

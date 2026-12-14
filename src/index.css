@@ -1,19 +1,37 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
+:root {
+  --bg-primary: #F7F5F0;
+  --bg-secondary: #EFECE4;
+  --bg-surface: #FFFFFF;
+  --bg-dark: #0F172A;
+  --bg-darker: #0B1220;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+  --text-inverse: #FFFFFF;
+  --accent-signal: #C84B31;
+  --accent-blue: #0F172A;
+  --accent-amber: #B45309;
+  --accent-green: #1B4332;
+  --accent-red: #C84B31;
+  --border-light: #D6D1C7;
+  --border-strong: #0F172A;
+}
+
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  
-  --color-brand: #0A0A0A;
-  --color-accent: #3B82F6;
-  --color-panel: #F9FAFB;
-  --color-border: #E5E7EB;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-brand: #0F172A;
+  --color-accent: #C84B31;
+  --color-panel: #F7F5F0;
+  --color-border: #D6D1C7;
 }
 
 @layer base {
   body {
-    @apply font-sans text-brand bg-white antialiased;
+    @apply font-sans text-[#0F172A] bg-[#F7F5F0] antialiased;
   }
 }
-

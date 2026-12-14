@@ -72,6 +72,9 @@ export interface TimelineBundle {
   scenes: SynthesizedScene[];
   totalDurationSec: number;
   masterAudioBuffer?: AudioBuffer;
+  masterNarrationBuffer?: AudioBuffer;
+  masterCaptions?: CaptionSegment[];
+  alignmentSource?: 'whisper' | 'proportional_fallback';
   sampleRate?: number;
   renderAudioChunk?: (startSec: number, durationSec: number) => Promise<AudioBuffer>;
   audioEvents: ScheduledAudioCue[];
