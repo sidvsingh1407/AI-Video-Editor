@@ -65,7 +65,7 @@ export const DEFAULT_TARKAYA_BRAND_CONFIG: TarkayaBrandConfig = {
       'Global AI rules mapped to automatic review holds',
       'Audit-ready compliance documents built from live AI systems',
     ],
-    ctaText: 'Start free at tarkaya.com',
+    ctaText: 'Free EU AI Act Check — tarkaya.com',
     aestheticStyle: 'minimal_editorial',
   },
   attribution: [
@@ -107,7 +107,7 @@ export const TARKAYA_OFFICIAL_PRESETS: Array<{
   {
     id: 'tarkaya-60s-demo',
     label: '60s Product Demo',
-    description: '8-scene 16:9 showcase covering intake, Annex III risk, 47 obligations, and SHA-256 export.',
+    description: '8-scene 16:9 showcase covering intake, Annex III risk, 30 guardrails, and SHA-256 export.',
     plan: {
       version: '1.0',
       title: '60 Seconds Inside Tarkaya',

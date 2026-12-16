@@ -82,6 +82,8 @@ export default function App() {
   const [enableMusic, setEnableMusic] = useState(true);
   const [enableWhisper, setEnableWhisper] = useState(true);
   const [plannerConfigured, setPlannerConfigured] = useState<boolean | null>(null);
+  const [returnUrl, setReturnUrl] = useState<string | null>(null);
+  const [bridgeStatus, setBridgeStatus] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/health')
@@ -93,6 +95,15 @@ export default function App() {
 
     const params = new URLSearchParams(window.location.search);
     const storyboardUrl = params.get('storyboardUrl');
+    const retUrl = params.get('returnUrl');
+    if (
+      retUrl &&
+      (retUrl.startsWith('http://127.0.0.1') ||
+        retUrl.startsWith('http://localhost') ||
+        retUrl.startsWith('/'))
+    ) {
+      setReturnUrl(retUrl);
+    }
     if (
       storyboardUrl &&
       (storyboardUrl.startsWith('http://127.0.0.1') ||
@@ -107,12 +118,40 @@ export default function App() {
         .then((raw) => {
           const parsed = StoryboardPlanSchema.parse(raw);
           loadManualPlan(parsed);
+          setBridgeStatus('Loaded storyboard from Content Engine.');
         })
-        .catch(() => {
-          // Ignore malformed/unreachable external storyboard URL on startup
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : 'Unknown error';
+          setBridgeStatus(`Failed to load Content Engine storyboard: ${msg}`);
         });
     }
   }, [loadManualPlan]);
+
+  useEffect(() => {
+    if (!state.exportResult || !returnUrl) return;
+    const videoPath =
+      state.exportResult.savedFileName ||
+      `novacut-export.${state.exportResult.extension}`;
+    fetch(returnUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        video_path: videoPath,
+        render_status: 'rendered',
+        duration_sec: state.exportResult.durationSec,
+        mime_type: state.exportResult.mimeType,
+        size_bytes: state.exportResult.sizeBytes,
+      }),
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        setBridgeStatus(`Returned rendered video (${videoPath}) to Content Engine.`);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : 'Unknown error';
+        setBridgeStatus(`Failed to return video to Content Engine: ${msg}`);
+      });
+  }, [state.exportResult, returnUrl]);
 
   useEffect(() => {
     if (state.plan && state.plan.scenes.length > 0) {

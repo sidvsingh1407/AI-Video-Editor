@@ -117,6 +117,29 @@ def inspect_video_qa(
             check=False,
         )
 
+    # Unintended black-frame detection (>= 1.0s)
+    blk_proc = subprocess.run(
+        [
+            ffmpeg,
+            "-i",
+            video_path,
+            "-vf",
+            "blackdetect=d=1.0:pix_th=0.03",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    black_starts = [float(x) for x in re.findall(r"black_start:\s*([\d.]+)", blk_proc.stderr)]
+    black_ends = [float(x) for x in re.findall(r"black_end:\s*([\d.]+)", blk_proc.stderr)]
+    black_intervals: List[Dict[str, float]] = [
+        {"startSec": round(st, 3), "endSec": round(black_ends[idx] if idx < len(black_ends) else video_dur, 3)}
+        for idx, st in enumerate(black_starts)
+    ]
+
     issues: List[str] = []
     if not video_stream:
         issues.append("Missing video stream")
@@ -132,6 +155,8 @@ def inspect_video_qa(
         issues.append(f"Audio clipping detected (max_volume={max_vol:.1f} dB)")
     if silence_intervals:
         issues.append(f"Unintended silence during narration: {silence_intervals}")
+    if black_intervals:
+        issues.append(f"Black/blank video intervals detected: {black_intervals}")
 
     return {
         "status": "PASS" if len(issues) == 0 else "FAIL",
@@ -143,6 +168,7 @@ def inspect_video_qa(
         "mean_volume_db": mean_vol,
         "max_volume_db": max_vol,
         "unintended_silence_intervals": silence_intervals,
+        "black_intervals": black_intervals,
         "contact_sheet_path": contact_sheet_path,
         "issues": issues,
     }
