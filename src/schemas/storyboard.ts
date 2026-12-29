@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  AnimationCadenceSchema,
+  ShotTypeSchema,
+} from './animePipeline';
 
 export const BASE_LOOP_IDS = ['BL-01', 'BL-02', 'BL-03', 'BL-04', 'BL-05', 'BL-06'] as const;
 export const EVENT_TRIGGER_IDS = ['ET-01', 'ET-02', 'ET-03', 'ET-04', 'ET-05', 'ET-06', 'ET-07', 'ET-08'] as const;
@@ -293,6 +297,14 @@ export const ScenePlanSchema = z
       .optional(),
     selectedStockKind: z.enum(['video', 'image']).optional(),
     selectedStockTitle: SafeTextSchema(1, 120).optional(),
+    // Optional Option A anime GPU pipeline fields (non-breaking)
+    characterIds: z.array(SafeTextSchema(1, 64)).max(12).optional(),
+    shotType: ShotTypeSchema.optional(),
+    animationCadence: AnimationCadenceSchema.optional(),
+    impactFrames: z.boolean().optional(),
+    selectedTakeUrl: z.string().min(1).max(500).optional(),
+    keyframeStartPrompt: SafeTextSchema(1, 1000).optional(),
+    keyframeEndPrompt: SafeTextSchema(1, 1000).optional(),
   })
   .strict();
 export type ScenePlan = z.infer<typeof ScenePlanSchema>;

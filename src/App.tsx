@@ -26,6 +26,9 @@ import { MediaLibraryPanel } from './components/MediaLibraryPanel';
 import { MultiTrackTimeline } from './components/MultiTrackTimeline';
 import { PreviewPlayer } from './components/PreviewPlayer';
 import { UgcStudioPanel } from './components/UgcStudioPanel';
+import { CharacterBiblePanel } from './components/CharacterBiblePanel';
+import { AnimeShotQueuePanel } from './components/AnimeShotQueuePanel';
+import type { AnimeProjectMeta } from './schemas/animePipeline';
 import {
   ProjectDashboard,
   loadSavedProjects,
@@ -43,7 +46,7 @@ import {
 import { StoryboardPlanSchema, VISUAL_MODE_LABELS, type StoryboardPlan } from './schemas/storyboard';
 import { useGeneratorStore } from './state/useGeneratorStore';
 
-type StudioArea = 'projects' | 'studio' | 'ugc' | 'brand' | 'media';
+type StudioArea = 'projects' | 'studio' | 'anime' | 'ugc' | 'brand' | 'media';
 type EditorView = 'storyboard' | 'scene' | 'timeline' | 'canvas' | 'preview' | 'brand';
 
 export default function App() {
@@ -84,6 +87,13 @@ export default function App() {
   const [plannerConfigured, setPlannerConfigured] = useState<boolean | null>(null);
   const [returnUrl, setReturnUrl] = useState<string | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<string | null>(null);
+  const [animeMeta, setAnimeMeta] = useState<AnimeProjectMeta>({
+    stylePreset: 'ufotable_sakuga',
+    defaultCadence: 'on_twos_12fps',
+    defaultVideoModel: 'wan2.2-ti2v-5b',
+    allowHunyuanRestricted: false,
+    characters: [],
+  });
 
   useEffect(() => {
     fetch('/api/health')
@@ -238,6 +248,7 @@ export default function App() {
               [
                 { id: 'projects', label: 'Projects', icon: FolderKanban },
                 { id: 'studio', label: 'Production Studio', icon: Film },
+                { id: 'anime', label: 'Anime GPU', icon: Sparkles },
                 { id: 'ugc', label: 'UGC Studio', icon: Sparkles },
                 { id: 'brand', label: 'Brand Studio', icon: Palette },
                 { id: 'media', label: 'Media Library', icon: Layers },
@@ -324,6 +335,18 @@ export default function App() {
               setProjects(next);
               saveProjectsList(next);
             }}
+          />
+        </main>
+      )}
+
+      {/* Area F: Self-Hosted Anime & 2D Animation Pipeline (Option A) */}
+      {area === 'anime' && (
+        <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
+          <CharacterBiblePanel meta={animeMeta} onChange={setAnimeMeta} />
+          <AnimeShotQueuePanel
+            scenes={state.plan?.scenes || []}
+            aspectRatio={state.plan?.aspectRatio || '16:9'}
+            onSelectTakeUrl={(sceneId, url) => updateScene(sceneId, { selectedTakeUrl: url })}
           />
         </main>
       )}

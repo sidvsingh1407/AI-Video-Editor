@@ -1,4 +1,7 @@
 export * from './schemas/storyboard';
+export * from './schemas/animePipeline';
+
+import type { AnimeProjectMeta } from './schemas/animePipeline';
 
 import type {
   AudioCuePlan,
@@ -81,6 +84,7 @@ export interface TimelineBundle {
   audioEnvelope?: number[];
   envelopeSampleRateHz?: number;
   bpm?: number;
+  animeProject?: AnimeProjectMeta;
 }
 
 export interface LocalSceneClip {

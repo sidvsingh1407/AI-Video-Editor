@@ -100,6 +100,7 @@ export async function exportTimelineWithWebCodecs(
   timeline: TimelineBundle,
   options: {
     fps?: number;
+    resolution?: '720p' | '1080p';
     streamToDisk?: boolean;
     signal: AbortSignal;
     onProgress: (percent: number, message: string) => void;
@@ -111,8 +112,9 @@ export async function exportTimelineWithWebCodecs(
 
   const fps = options.fps || 30;
   const isPortrait = timeline.plan.aspectRatio === '9:16';
-  const width = isPortrait ? 720 : 1280;
-  const height = isPortrait ? 1280 : 720;
+  const is1080p = options.resolution === '1080p';
+  const width = isPortrait ? (is1080p ? 1080 : 720) : is1080p ? 1920 : 1280;
+  const height = isPortrait ? (is1080p ? 1920 : 1280) : is1080p ? 1080 : 720;
   const sampleRate = timeline.masterAudioBuffer?.sampleRate || timeline.sampleRate || 48000;
 
   let diskWritable: WritableStream | null = null;

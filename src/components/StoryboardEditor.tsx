@@ -39,6 +39,12 @@ import {
   type TransitionType,
   type VisualMode,
 } from '../schemas/storyboard';
+import {
+  ANIMATION_CADENCE_LABELS,
+  SHOT_TYPE_LABELS,
+  type AnimationCadence,
+  type ShotType,
+} from '../schemas/animePipeline';
 import { AUDIO_LIBRARY } from '../lib/audioLibrary';
 import { searchStockAssets } from '../services/aiService';
 import type { DjRemixConfig, LocalSceneClip, StockAsset } from '../types';
@@ -561,6 +567,55 @@ export const StoryboardEditor: React.FC<StoryboardEditorProps> = ({
                     </button>
                   </span>
                 )}
+              </div>
+
+              {/* Optional Anime GPU Pipeline controls */}
+              <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-dashed border-gray-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600">
+                  Anime Pipeline
+                </span>
+                <select
+                  value={scene.shotType || ''}
+                  onChange={(e) =>
+                    onUpdateScene(scene.id, {
+                      shotType: (e.target.value || undefined) as ShotType | undefined,
+                    })
+                  }
+                  className="text-[11px] bg-white border border-gray-200 rounded-md px-1.5 py-0.5 text-gray-700"
+                >
+                  <option value="">Shot Type (auto)</option>
+                  {Object.entries(SHOT_TYPE_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={scene.animationCadence || ''}
+                  onChange={(e) =>
+                    onUpdateScene(scene.id, {
+                      animationCadence: (e.target.value || undefined) as AnimationCadence | undefined,
+                    })
+                  }
+                  className="text-[11px] bg-white border border-gray-200 rounded-md px-1.5 py-0.5 text-gray-700"
+                >
+                  <option value="">Cadence (default 12 fps on twos)</option>
+                  {Object.entries(ANIMATION_CADENCE_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex items-center gap-1 text-[11px] text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(scene.impactFrames)}
+                    onChange={(e) =>
+                      onUpdateScene(scene.id, { impactFrames: e.target.checked })
+                    }
+                  />
+                  Impact Frames
+                </label>
               </div>
 
               {candidates.length > 0 && (
