@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
+import fs from 'fs';
 import { createPlanner } from './server/aiPlanner';
 import { fetchAllowlistedMedia, searchStockMedia } from './server/mediaProxy';
 import { extractBusinessDnaFromUrl } from './server/brandExtractor';
@@ -9,6 +10,14 @@ import { extractSourceFromUrl, extractTextFromPdfBuffer } from './server/sourceE
 import { generateStudioBackdropImage } from './server/imageGenerator';
 import { UgcJobManager, UgcServiceError } from './server/ugcService';
 import { UGC_MODEL_REGISTRY } from './src/schemas/ugc';
+import { AnimeWorkerManager, AnimeWorkerError } from './server/animeWorkerService';
+import {
+  buildFfmpegAssembleCommand,
+  executeFfmpegAssemble,
+  resolveYoutubeProfile,
+  runVideoQa,
+} from './server/ffmpegAssembler';
+import { ANIME_MODEL_REGISTRY, AssembleMasterRequestSchema } from './src/schemas/animePipeline';
 
 function createSimpleRateLimiter(maxRequests: number, windowMs: number) {
   const hits = new Map<string, { count: number; resetAt: number }>();
@@ -292,12 +301,202 @@ async function startServer() {
     }
   });
 
+  // Option A: Self-Hosted Open-Source Anime & 2D Animation Pipeline
+  const animeWorker = new AnimeWorkerManager({
+    baseUrl: process.env.COMFYUI_BASE_URL,
+    apiKey: process.env.COMFYUI_API_KEY,
+    allowedHosts: (process.env.COMFYUI_ALLOWED_HOSTS || '').split(',').filter(Boolean),
+    assetDir: process.env.ANIME_ASSET_DIR || './data/anime-assets',
+  });
+
+  app.get('/api/anime/models', async (_req, res) => {
+    const status = await animeWorker.checkConnectivity();
+    res.json({
+      ...status,
+      models: Object.values(ANIME_MODEL_REGISTRY),
+    });
+  });
+
+  app.post(
+    '/api/anime/characters/upload',
+    mediaRateLimiter,
+    express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '10mb' }),
+    async (req, res) => {
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const fileName = String(req.headers['x-file-name'] || 'character.png').slice(0, 120);
+        const mimeType = String(req.headers['content-type'] || 'image/png').split(';')[0].trim();
+        const uploaded = await animeWorker.uploadCharacterImage(buf, fileName, mimeType);
+        res.status(201).json(uploaded);
+      } catch (err) {
+        if (err instanceof AnimeWorkerError) {
+          res.status(err.statusCode).json({ code: err.code, error: err.message });
+          return;
+        }
+        res.status(500).json({ error: 'Character turnaround upload failed' });
+      }
+    }
+  );
+
+  app.post('/api/anime/jobs', planRateLimiter, async (req, res) => {
+    try {
+      const job = await animeWorker.submitJob(req.body);
+      res.status(201).json({ job });
+    } catch (err) {
+      if (err instanceof AnimeWorkerError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to submit anime render job' });
+    }
+  });
+
+  app.get('/api/anime/jobs', (req, res) => {
+    const sceneId = typeof req.query.sceneId === 'string' ? req.query.sceneId : undefined;
+    res.json({ jobs: animeWorker.listJobs(sceneId) });
+  });
+
+  app.get('/api/anime/jobs/:id', mediaRateLimiter, async (req, res) => {
+    try {
+      const job = await animeWorker.pollJob(req.params.id);
+      res.json({ job });
+    } catch (err) {
+      if (err instanceof AnimeWorkerError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to inspect anime render job' });
+    }
+  });
+
+  app.post('/api/anime/jobs/:id/reroll', planRateLimiter, async (req, res) => {
+    try {
+      const job = await animeWorker.rerollTake(req.params.id);
+      res.status(201).json({ job });
+    } catch (err) {
+      if (err instanceof AnimeWorkerError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to reroll take' });
+    }
+  });
+
+  app.post('/api/anime/jobs/:id/select', (req, res) => {
+    try {
+      const job = animeWorker.selectTake(req.params.id);
+      res.json({ job });
+    } catch (err) {
+      if (err instanceof AnimeWorkerError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to select take' });
+    }
+  });
+
+  app.post('/api/anime/jobs/:id/cancel', (req, res) => {
+    try {
+      const job = animeWorker.cancelJob(req.params.id);
+      res.json({ job });
+    } catch (err) {
+      if (err instanceof AnimeWorkerError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to cancel anime render job' });
+    }
+  });
+
+  app.get('/api/anime/assets/:filename', mediaRateLimiter, (req, res) => {
+    try {
+      const filePath = animeWorker.getAssetFilePath(req.params.filename);
+      if (!fs.existsSync(filePath)) {
+        res.status(404).json({ error: 'Asset not found' });
+        return;
+      }
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.sendFile(filePath);
+    } catch (err) {
+      if (err instanceof AnimeWorkerError) {
+        res.status(err.statusCode).json({ code: err.code, error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to stream anime asset' });
+    }
+  });
+
+  app.post('/api/anime/assemble', planRateLimiter, async (req, res) => {
+    const rawBody =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const skipQaGate = rawBody.skipQaGate === true;
+    const { skipQaGate: _ignoredSkipQaGate, ...assemblePayload } = rawBody;
+
+    const parsed = AssembleMasterRequestSchema.safeParse(assemblePayload);
+    if (!parsed.success) {
+      res.status(400).json({
+        code: 'INVALID_ASSEMBLE_REQUEST',
+        error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+      });
+      return;
+    }
+    try {
+      const cmd = buildFfmpegAssembleCommand(parsed.data, {
+        assetDir: animeWorker.getAssetDir(),
+        ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
+      });
+      const result = await executeFfmpegAssemble(cmd);
+      const expectedNarrationSec = parsed.data.shots.reduce(
+        (sum, shot) => sum + (shot.durationSec ?? 0),
+        0
+      );
+      const youtubeProfile = resolveYoutubeProfile(
+        parsed.data.aspectRatio,
+        parsed.data.resolution
+      );
+
+      let qa: Record<string, unknown>;
+      try {
+        qa = await runVideoQa(result.outputPath, {
+          expectedNarrationSec,
+          sceneCount: parsed.data.shots.length,
+          youtubeProfile,
+          pythonBin: process.env.PYTHON_BIN,
+        });
+      } catch (qaErr) {
+        qa = {
+          status: 'ERROR',
+          error: qaErr instanceof Error ? qaErr.message : 'Failed to run video QA',
+        };
+      }
+
+      const statusCode = qa.status === 'FAIL' && !skipQaGate ? 422 : 200;
+      res.status(statusCode).json({
+        outputFilename: result.outputFilename,
+        outputPath: result.outputPath,
+        sizeBytes: result.sizeBytes,
+        qa,
+        downloadUrl: `/api/anime/assets/${encodeURIComponent(result.outputFilename)}`,
+        resolution: `${cmd.targetWidth}x${cmd.targetHeight}`,
+        fps: 24,
+      });
+    } catch (err) {
+      res.status(500).json({
+        code: 'FFMPEG_ASSEMBLE_FAILED',
+        error: err instanceof Error ? err.message : 'FFmpeg mastering failed',
+      });
+    }
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
       engine: 'novacut-v1-webcodecs',
       plannerConfigured: Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY),
       ugcConfigured: Boolean((process.env.MUAPI_API_KEY || process.env.UGC_API_KEY || '').trim()),
+      animeWorkerConfigured: animeWorker.isConfigured(),
     });
   });
 

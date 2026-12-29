@@ -191,6 +191,7 @@ class RealSFXService:
             "video_path": str(out_p),
             "sfx_wav_path": str(sfx_wav),
             "cue_report": cue_report,
+            "cue_report_path": str(cue_report_path),
         }
 
 
@@ -216,12 +217,45 @@ class AudioPipeline:
 
         sfx_placed = False
         sfx_result: Optional[Dict[str, Any]] = None
+        sfx_qa: Optional[Dict[str, Any]] = None
         if video_path and os.path.exists(video_path) and sfx_paths:
             out_video = str(Path(video_path).with_name(f"{Path(video_path).stem}_sfx.mp4"))
             sfx_result = await self.real_sfx.sound_design(
                 video_path, str(sfx_dir), out_video
             )
             sfx_placed = True
+
+            verify_script = self.real_sfx.skill_dir / "scripts" / "verify.py"
+            cue_report_path = sfx_result.get("cue_report_path")
+            sfx_wav_path = sfx_result.get("sfx_wav_path")
+            if (
+                verify_script.exists()
+                and cue_report_path
+                and Path(cue_report_path).exists()
+                and sfx_wav_path
+                and Path(sfx_wav_path).exists()
+            ):
+                def _run_verify() -> subprocess.CompletedProcess[str]:
+                    return subprocess.run(
+                        [sys.executable, str(verify_script), str(cue_report_path), str(sfx_wav_path)],
+                        cwd=str(self.real_sfx.skill_dir),
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        env=_build_env_with_ffmpeg(),
+                    )
+
+                try:
+                    verify_proc = await asyncio.to_thread(_run_verify)
+                    sfx_qa = {
+                        "exit_code": verify_proc.returncode,
+                        "output": (verify_proc.stdout + verify_proc.stderr).strip(),
+                    }
+                except Exception as exc:
+                    sfx_qa = {
+                        "exit_code": -1,
+                        "output": str(exc),
+                    }
 
         # Step 5: Mandatory TTS flag — never silently produce a video without narration
         if brief.get("voice_over") and config.TTS_PROVIDER == "none":
@@ -242,4 +276,5 @@ class AudioPipeline:
             "music_results": music_results,
             "sfx_paths": sfx_paths,
             "sfx_result": sfx_result,
+            "sfx_qa": sfx_qa,
         }

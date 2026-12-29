@@ -1,35 +1,26 @@
-| Feature | Status | Evidence (file:lines) | Notes |
+# AI-Video-Editor Architecture Audit Report
+
+This report reflects the current modular architecture of `AI-Video-Editor` (replacing the obsolete monolithic `App.tsx` + mock `/api/render` audit).
+
+| Area | Status | Evidence | Notes |
 | :--- | :--- | :--- | :--- |
-| 1. AI Copilot → Gemini | (a) Implemented and working | `src/services/aiService.ts:82`, `src/services/aiService.ts:6-73` | Calls `gemini-3-flash-preview` strictly (not Pro as DOCS.md claims). Prompt instructs returning a strict JSON `EditPlan` containing a summary and operations. Types supported in prompt: blur, branding, avatar, remove, insert, music, captions, text_overlay. |
-| 2. Canvas compositor | (b) Partially implemented | `src/App.tsx:392-506` | Execution branches exist for `blur`, `watermark`, `branding`, `avatar`, `captions`, `text_overlay`, and `remove` (via skipping time). Missing execution branches for `speed`, `crop`, `stabilize`, `bokeh`, and `highlight`. `insert` (B-roll) extends the timeline but does not actually draw the video to the canvas. |
-| 3. Watermark removal | (a) Implemented and working | `src/App.tsx:271-299` | Uses a pixel/blur-based compositing technique (drawing a blurred, brightness-adjusted background and padding it) via hardware-accelerated canvas filters. It is not generative inpainting. |
-| 4. Avatar/lip-sync | (a) Implemented and working | `src/App.tsx:430-475` | Simulates lip-sync. Analyzes general audio volume (frequency bins 2-15) to calculate a "jaw drop" scale factor, and scales only the bottom half of the static avatar image on the Y-axis. No real lip-sync AI model (like Wav2Lip or SadTalker) is used. |
-| 5. B-roll | (b) Partially implemented | `src/App.tsx:336-340`, `src/App.tsx:932-938` | The AI can issue an `insert` command and a `<video ref={bRollVideoRef}>` element is created to hold the source. The render loop calculates `maxEndTime` including B-roll duration, but there is no `drawImage` branch to ever composite it onto the canvas. True PiP overlay is not supported by the current b-roll implementation. |
-| 6. Backend /api/render | (c) Documented/planned only | `server.ts:19-54` | A mock API endpoint. It generates a random jobId, waits 500ms between fake hardcoded console logs (like `[*] SADTALKER_V1: Extracting audio...`), and marks complete after 5000ms. No FFmpeg or MoviePy rendering happens. |
-| 7. Persistence | (d) Not present at all | `src/App.tsx:45` | Project history and state live entirely in React memory (`useState<EditPlan[]>([])`). No LocalStorage, IndexedDB, or server-side DB is used; jobs vanish on refresh. |
+| 1. UI Componentization (`src/components/`) | Implemented | `src/App.tsx` (718 lines), `src/components/` (15 components) | Split into dedicated panels including `AnimeShotQueuePanel.tsx`, `BrandStudioPanel.tsx`, `CharacterBiblePanel.tsx`, `CompositionCanvasView.tsx`, `DjRemixPanel.tsx`, `ExportModal.tsx`, `MediaLibraryPanel.tsx`, `MultiTrackTimeline.tsx`, `NotebookStudioTab.tsx`, `PomelliStudioTab.tsx`, `PreviewPlayer.tsx`, `ProjectDashboard.tsx`, `PromptPanel.tsx`, `StoryboardEditor.tsx`, and `UgcStudioPanel.tsx`. |
+| 2. Client Export Engine | Implemented | `src/engine/exporter.ts` (292 lines) | Dedicated client-side rendering and export module using WebCodecs / `mediabunny` rather than inline rendering logic inside `App.tsx`. |
+| 3. Narration Mastering | Implemented | `src/engine/narrationMaster.ts` (157 lines) | Dedicated narration audio mastering utilities with unit tests in `tests/narrationMaster.test.ts`. |
+| 4. Caption Alignment | Implemented | `src/engine/captionAligner.ts` (130 lines) | Dedicated caption alignment engine paired with `workers/sttWorker.ts` and `workers/ttsWorker.ts`. |
+| 5. Server FFmpeg Assembler | Implemented | `server/ffmpegAssembler.ts`, `server.ts` (`POST /api/anime/assemble`) | Replaces the old mock `/api/render` endpoint. Builds deterministic 24 fps FFmpeg commands with optional 12 fps "on twos" cadence, impact frames, scale/pad (1080p/4K, 16:9/9:16), sidechain ducking, and `loudnorm=I=-14:TP=-1.5:LRA=11`. Exports `resolveYoutubeProfile()` and `runVideoQa()`. |
+| 6. Automated Video QA Gate | Implemented | `backend/services/video_qa.py`, `server.ts` (`POST /api/anime/assemble`) | Invokes `video_qa.py` via `spawn` after FFmpeg assembly using the resolved YouTube delivery profile (`youtube_shorts_1080p`, `youtube_1080p`, `youtube_4k`). Returns `{ outputFilename, outputPath, sizeBytes, qa }` with HTTP 200 on PASS or HTTP 422 on FAIL (unless `skipQaGate: true`), and handles unexpected launcher failures cleanly as `qa: { status: 'ERROR', error }`. |
+| 7. Backend Audio & SFX Pipeline | Implemented | `backend/services/audio_pipeline.py` | Provides `OpenverseAudioService` and real-SFX sound design pipeline integration alongside `backend/scripts/render_tarkaya_brand_video.py`. |
+| 8. Schemas & Validation | Implemented | `src/schemas/animePipeline.ts`, `src/schemas/storyboard.ts`, `src/schemas/ugc.ts` | Strict Zod schemas guard API inputs and storyboard contracts across client and server. |
 
-### Deployment Branches (Point 8)
+### Test Coverage & Tooling
 
-| Branch Name | Last Commit Date | Description | Merged |
-| :--- | :--- | :--- | :--- |
-| `migrate-to-vercel-serverless-...` | 2026-05-19 | Migrates backend to Vercel Serverless Functions (`api/render.ts`) | No |
-| `render-deployment-setup-...` | 2026-05-19 | Adds `render.yaml` and updates start scripts for Render deployment | No |
-| `perf-optimizations-...` | 2026-05-15 | Canvas filter optimization and audio engine memory leak fix | Yes |
-| `optimize-render-loop-ops-map-...` | 2026-05-16 | Memoizes end time calculations in render loop | No |
-| `performance-opt-pixel-loop-...` | 2026-05-16 | Optimizes pixel iteration math (prior to the canvas filter refactor) | No |
-| `feat/avatar-lip-sync-...` | 2026-05-15 | Implements the real-time generative avatar with simulated lip-sync | No (Squashed/Re-implemented) |
+- **Python tests:** `backend/tests/test_video_qa.py`, `backend/tests/test_audio_pipeline.py` (run with `pytest`).
+- **Node/TypeScript tests:** `tests/*.test.ts` (10 suites including `animePipeline.test.ts`, `narrationMaster.test.ts`, `storyboardSchema.test.ts`, `timelineSync.test.ts`, `mediaProxySecurity.test.ts`, `plannerEval.test.ts`). Requires `AI-Video-Editor/node_modules` to be installed to run `npm --prefix AI-Video-Editor run lint` (`tsc --noEmit`) and `npm --prefix AI-Video-Editor test` (`vitest run`).
 
-*(Note: other branches are minor chores or empty commits).*
+### Key Modular Directories
 
-### Dependency Assessment (Point 9)
-
-**Unused Dependencies (listed in package.json but unused in codebase):**
-- `dotenv` (Dependencies)
-- `path-browserify` (Dependencies)
-- `autoprefixer` (DevDependencies)
-
-*Note: `depcheck` flags `tailwindcss`, `tsx`, and `typescript` as unused, but they are used in build scripts and Vite config.*
-
-### App.tsx Assessment (Point 10)
-
-`src/App.tsx` is currently **1,557 lines long** on the main branch. Structurally, it is a massive, monolithic "God Component" that handles everything simultaneously: initializing the Web Audio API, managing the `requestAnimationFrame` canvas rendering loop, orchestrating drag-and-drop interactions, fetching AI payloads from Gemini, and rendering over a dozen complex UI panels (timeline, chat, properties) using inline SVG icons. After inspecting all remote and local branches, **there is zero refactoring or componentization work present anywhere**; no branch introduces a `src/components/` directory to break this file apart.
+- `src/components/` — 15 modular React studio panels and editor views.
+- `src/engine/` — Rendering, export (`exporter.ts`), narration (`narrationMaster.ts`), caption alignment (`captionAligner.ts`), timeline (`timelineBuilder.ts`), and animation helpers.
+- `server/` — `ffmpegAssembler.ts`, `aiPlanner.ts`, `animeWorkerService.ts`, `brandExtractor.ts`, `imageGenerator.ts`, `mediaProxy.ts`, `sourceExtractor.ts`, `ugcService.ts`, `urlSecurity.ts`.
+- `backend/services/` — `video_qa.py` (FFprobe/FFmpeg YouTube delivery QA gate) and `audio_pipeline.py` (Openverse + real-SFX audio pipeline).

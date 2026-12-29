@@ -270,12 +270,9 @@ def generate_score_and_mix(
     mix_r = vo_full * 0.94 + music_r * duck_env + sfx_mix
     stereo = np.stack([mix_l, mix_r], axis=1)
 
-    peak = float(np.max(np.abs(stereo)))
-    if peak > 0.84:
-        stereo = stereo * (0.84 / peak)
-
+    # Avoid clipping before FFmpeg loudnorm=I=-14:TP=-1.5:LRA=11 pass during final encode
     mix_path = work_dir / "master_mix.wav"
-    sf.write(str(mix_path), stereo, SAMPLE_RATE, subtype="PCM_16")
+    sf.write(str(mix_path), stereo, SAMPLE_RATE, subtype="FLOAT")
     return mix_path
 
 
@@ -504,7 +501,8 @@ def main() -> None:
             "-s", f"{args.width}x{args.height}", "-pix_fmt", "rgb24", "-r", str(FPS),
             "-i", "-", "-i", str(audio_wav),
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "fast",
-            "-c:a", "aac", "-b:a", "192k", "-ar", str(SAMPLE_RATE),
+            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-c:a", "aac", "-b:a", "192k", "-ar", str(SAMPLE_RATE), "-ac", "2",
             "-movflags", "+faststart", "-shortest", str(out_mp4),
         ]
 
@@ -538,11 +536,17 @@ def main() -> None:
             stderr_tail = ffmpeg_log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
             raise RuntimeError(f"FFmpeg encode failed ({ret}): {stderr_tail}")
 
+        youtube_profile = (
+            "youtube_720p"
+            if (args.width == 1280 and args.height == 720)
+            else ("youtube_1080p" if (args.width == 1920 and args.height == 1080) else None)
+        )
         qa = inspect_video_qa(
             str(out_mp4),
             expected_narration_duration_sec=timeline[-1]["voEndSec"],
             scene_count=len(timeline),
             contact_sheet_path=str(contact_sheet),
+            youtube_profile=youtube_profile,
         )
         print(json.dumps({
             "ffmpeg_exit_code": ret,
