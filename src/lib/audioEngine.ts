@@ -332,7 +332,51 @@ export async function renderMasterAudioWindow(
     }
   }
 
-  return offline.startRendering();
+  const rendered = await offline.startRendering();
+  return normalizeAudioBufferToTargetLufs(rendered, -14, -1.5);
+}
+
+/**
+ * Lightweight browser-side loudness normalization matching FFmpeg's YouTube
+ * standard (`loudnorm=I=-14:TP=-1.5`). Uses RMS loudness approximation with
+ * a hard true-peak ceiling so speech never clips.
+ */
+export function normalizeAudioBufferToTargetLufs(
+  buffer: AudioBuffer,
+  targetLufs = -14,
+  truePeakCeilingDb = -1.5
+): AudioBuffer {
+  const numChannels = buffer.numberOfChannels;
+  const length = buffer.length;
+  if (numChannels === 0 || length === 0) return buffer;
+
+  let sumSq = 0;
+  let peak = 0;
+  for (let ch = 0; ch < numChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < length; i++) {
+      const s = data[i];
+      sumSq += s * s;
+      const a = Math.abs(s);
+      if (a > peak) peak = a;
+    }
+  }
+  const rms = Math.sqrt(sumSq / (numChannels * length));
+  if (rms < 1e-5 || peak < 1e-5) return buffer;
+
+  const currentDb = 20 * Math.log10(rms);
+  const desiredGainDb = Math.max(-12, Math.min(12, targetLufs - currentDb));
+  const peakCeiling = Math.pow(10, truePeakCeilingDb / 20);
+  const gainLinear = Math.min(Math.pow(10, desiredGainDb / 20), peakCeiling / peak);
+
+  if (Math.abs(gainLinear - 1) < 0.01) return buffer;
+  for (let ch = 0; ch < numChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.max(-peakCeiling, Math.min(peakCeiling, data[i] * gainLinear));
+    }
+  }
+  return buffer;
 }
 
 /**
