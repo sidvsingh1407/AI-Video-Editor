@@ -7,3 +7,10 @@ coverage/
 .env*
 !.env.example
 exports/
+__pycache__/
+*.pyc
+.pytest_cache/
+.vite/
+*.mp4
+*.mov
+*.wav
